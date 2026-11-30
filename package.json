@@ -1,0 +1,51 @@
+{
+  "name": "demo-foodnow",
+  "version": "1.0.0",
+  "description": "FoodNow x Stripe Connect demo: consumer app, ops console, restaurant/courier apps",
+  "main": "server/index.js",
+  "scripts": {
+    "demo": "node --env-file-if-exists=.env scripts/demo.js",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "dev": "node --watch --env-file-if-exists=.env server/index.js",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "precommit": "npm run format && npm run lint",
+    "prepare": "husky"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/akira71s/demo-foodnow.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/akira71s/demo-foodnow/issues"
+  },
+  "homepage": "https://github.com/akira71s/demo-foodnow#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "stripe": "^23.2.0"
+  },
+  "engines": {
+    "node": ">=22.9"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
+    "prettier": "^3.10.1"
+  },
+  "lint-staged": {
+    "*.{js,mjs}": [
+      "prettier --write",
+      "eslint"
+    ],
+    "*.{html,css,json,md}": "prettier --write"
+  }
+}
