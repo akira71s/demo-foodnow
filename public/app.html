@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f4ee" />
+    <title>FoodNow</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&family=Outfit:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/mobile.css" />
+    <style>
+      .loc {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        line-height: 1.25;
+      }
+      .loc small {
+        color: var(--ink-3);
+        font-size: 11px;
+      }
+      .loc b {
+        font-size: 14px;
+      }
+      .hero {
+        border-radius: 20px;
+        padding: 20px;
+        color: #fff;
+        position: relative;
+        overflow: hidden;
+        background: radial-gradient(
+          120% 140% at 100% 0%,
+          #f07a52 0%,
+          var(--orange) 45%,
+          #b83d1c 100%
+        );
+        min-height: 150px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+      }
+      .hero .emoji {
+        position: absolute;
+        right: 14px;
+        top: 6px;
+        font-size: 76px;
+        filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.2));
+      }
+      .hero h2 {
+        margin: 0;
+        font-size: 22px;
+      }
+      .hero .meta {
+        font-size: 13px;
+        opacity: 0.92;
+        display: flex;
+        gap: 10px;
+        margin-top: 4px;
+      }
+      .chips {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .chip {
+        flex: none;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: var(--card);
+        font-size: 13px;
+        font-weight: 700;
+        box-shadow: var(--shadow);
+      }
+      .chip.on {
+        background: var(--navy);
+        color: #fff;
+      }
+      .dish {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .dish .pic {
+        width: 64px;
+        height: 64px;
+        border-radius: 14px;
+        background: var(--orange-soft);
+        display: grid;
+        place-items: center;
+        font-size: 34px;
+        flex: none;
+      }
+      .dish .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .dish .t {
+        font-weight: 700;
+      }
+      .dish .s {
+        font-size: 12px;
+        color: var(--ink-3);
+      }
+      .dish .p {
+        font-weight: 700;
+        margin-top: 2px;
+      }
+      .cart-btn {
+        justify-content: space-between;
+        padding: 15px 18px;
+        border-radius: 16px;
+        font-size: 16px;
+      }
+      .cart-btn .count {
+        background: rgba(255, 255, 255, 0.2);
+        border-radius: 8px;
+        padding: 1px 8px;
+        font-size: 13px;
+      }
+      #express {
+        min-height: 44px;
+      }
+      .divider {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--ink-3);
+        font-size: 12px;
+      }
+      .divider::before,
+      .divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--line);
+      }
+      .test-hint {
+        font-size: 12px;
+        color: var(--ink-2);
+        background: var(--violet-soft);
+        border-radius: 10px;
+        padding: 8px 10px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .test-hint button {
+        border: 0;
+        background: var(--card);
+        border-radius: 8px;
+        padding: 4px 8px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .pay-btn {
+        font-size: 16px;
+        padding: 15px;
+        border-radius: 16px;
+      }
+      .err {
+        color: var(--red);
+        font-size: 13px;
+      }
+
+      /* tracking */
+      .map {
+        height: 190px;
+        border-radius: 20px;
+        position: relative;
+        overflow: hidden;
+        background:
+          linear-gradient(90deg, transparent 47%, #fff 47%, #fff 53%, transparent 53%) 0 0/120px
+            120px,
+          linear-gradient(0deg, transparent 47%, #fff 47%, #fff 53%, transparent 53%) 0 0/120px
+            120px,
+          #e4efe3;
+      }
+      .map .pin {
+        position: absolute;
+        font-size: 28px;
+        transform: translate(-50%, -100%);
+      }
+      .map .rider {
+        position: absolute;
+        font-size: 30px;
+        left: 18%;
+        top: 70%;
+        transform: translate(-50%, -50%);
+        transition:
+          left 2.4s ease,
+          top 2.4s ease;
+      }
+      .map[data-s='picked_up'] .rider {
+        left: 58%;
+        top: 42%;
+      }
+      .map[data-s='delivered'] .rider {
+        left: 80%;
+        top: 28%;
+      }
+      .eta {
+        font-size: 26px;
+        font-weight: 800;
+        margin: 0;
+      }
+      .steps {
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+      }
+      .step {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        padding-bottom: 14px;
+        position: relative;
+      }
+      .step:not(:last-child)::after {
+        content: '';
+        position: absolute;
+        left: 11px;
+        top: 26px;
+        bottom: 2px;
+        width: 2px;
+        background: var(--line);
+      }
+      .step .dot {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        border: 2px solid var(--line);
+        background: var(--card);
+        flex: none;
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        color: #fff;
+      }
+      .step.done .dot {
+        background: var(--green);
+        border-color: var(--green);
+      }
+      .step.done:not(:last-child)::after {
+        background: var(--green);
+      }
+      .step.now .dot {
+        border-color: var(--orange);
+        box-shadow: 0 0 0 4px var(--orange-soft);
+      }
+      .step .t {
+        font-weight: 700;
+      }
+      .step .s {
+        font-size: 12px;
+        color: var(--ink-3);
+      }
+
+      /* FoodNow+ */
+      .plus-banner {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        border-radius: 16px;
+        padding: 12px 14px;
+        background: var(--navy);
+        color: #fff;
+        box-shadow: var(--shadow);
+      }
+      .plus-banner.member {
+        background: var(--card);
+        color: var(--ink);
+        box-shadow:
+          inset 0 0 0 2px var(--orange),
+          var(--shadow);
+      }
+      .plus-banner .grow {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        line-height: 1.3;
+      }
+      .plus-banner b {
+        font-size: 14px;
+      }
+      .plus-banner small {
+        font-size: 12px;
+        opacity: 0.75;
+      }
+      .plus-banner .chev {
+        font-size: 20px;
+        opacity: 0.6;
+      }
+      .plus-mark {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: var(--orange);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-family: var(--display);
+        font-weight: 800;
+        font-size: 22px;
+        line-height: 1;
+        flex: none;
+      }
+      .plus-mark.big {
+        width: 56px;
+        height: 56px;
+        font-size: 36px;
+      }
+      .plus-hero {
+        border-radius: 20px;
+        padding: 22px 20px;
+        background: var(--navy);
+        color: #fff;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        align-items: flex-start;
+      }
+      .plus-hero h2 {
+        margin: 6px 0 0;
+        font-family: var(--display);
+        font-size: 26px;
+      }
+      .plus-hero p {
+        margin: 0;
+        font-size: 14px;
+        opacity: 0.8;
+      }
+      .plus-tag {
+        display: inline-block;
+        background: var(--orange);
+        color: #fff;
+        border-radius: 999px;
+        padding: 0 7px;
+        font-size: 10px;
+        font-weight: 800;
+        vertical-align: 1px;
+      }
+      .plus-free {
+        color: var(--green);
+      }
+      .list-item .tick {
+        color: var(--green);
+        font-weight: 800;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      if (window.self !== window.top) document.documentElement.classList.add('framed');
+    </script>
+    <div class="phone" id="root"></div>
+    <script src="https://js.stripe.com/endive/stripe.js"></script>
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
