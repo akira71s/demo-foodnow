@@ -18,6 +18,7 @@ let selected = null;
 let last = { cfg: null, events: [], plus: null };
 const paymentCache = {};
 let busy = false;
+let shown = ''; // the data the page last drew
 
 const ROLE_LABEL = { restaurant: 'Restaurant', courier: 'Courier' };
 
@@ -47,6 +48,11 @@ async function refresh() {
     last = { cfg, events, plus };
     orders = list;
     if (!selected || !orders.find((o) => o.id === selected)) selected = orders[0]?.id || null;
+    // Drawing replaces the page's HTML, which drops text selection and scroll
+    // position. Skip it when nothing changed.
+    const data = JSON.stringify([cfg, list, events, plus, selected]);
+    if (data === shown) return;
+    shown = data;
     renderAll();
   } catch (e) {
     console.error(e);
@@ -213,7 +219,7 @@ function renderPlus(p) {
     <div class="acct"><span><b>Demo customer</b><br><span class="muted" style="font-size:12px">${yen(p.price)}/month · ¥0 delivery over ${yen(p.minSubtotal)}</span></span><span class="badge ${badge}">${label}</span></div>
     ${renews ? `<div class="acct"><span class="muted" style="font-size:12px">Next invoice</span><b>${renews} · ${yen(p.price)}</b></div>` : ''}
     <div class="acct">
-      <span class="links">${p.links.subscription ? `<a href="${p.links.subscription}" target="_blank" rel="noopener">Subscription ↗</a>` : `<span class="muted" style="font-size:12px">Join from the banner in the customer app</span>`}</span>
+      <span class="links">${p.subscriptionUrl ? `<a href="${p.subscriptionUrl}" target="_blank" rel="noopener">Subscription ↗</a>` : `<span class="muted" style="font-size:12px">Join from the banner in the customer app</span>`}</span>
       ${p.active ? `<button class="btn ghost sm" id="plusCancel">End (demo reset)</button>` : ''}
     </div>`;
   const btn = byId('plusCancel');

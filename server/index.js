@@ -42,27 +42,18 @@ const stripe = new Stripe(STRIPE_SECRET_KEY, {
   appInfo: { name: 'foodnow-demo', version: '1.0.0' },
 });
 
+// The two kinds of connected account.
+const ROLES = {
+  restaurant: { entityType: 'company', mcc: '5812', displayName: RESTAURANT.name }, // eating places
+  courier: { entityType: 'individual', mcc: '4215', displayName: 'FoodNow courier' }, // courier services
+};
+const ROLE_NAMES = Object.keys(ROLES);
+
 // Connected accounts can be pinned from .env, otherwise they are created in the app.
-for (const role of ['restaurant', 'courier']) {
+for (const role of ROLE_NAMES) {
   const fromEnv = process.env[`${role.toUpperCase()}_ACCOUNT_ID`];
   if (fromEnv) store.setAccount(role, fromEnv);
 }
-
-const ROLES = {
-  restaurant: {
-    business_type: 'company',
-    business_profile: {
-      mcc: '5812', // eating places & restaurants
-      name: RESTAURANT.name,
-    },
-  },
-  courier: {
-    business_type: 'individual',
-    business_profile: {
-      mcc: '4215', // courier services
-    },
-  },
-};
 
 const app = express();
 
@@ -108,13 +99,10 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
       case 'customer.subscription.created':
       case 'customer.subscription.updated':
       case 'customer.subscription.deleted':
-        if (obj.id === store.getPlus().subscriptionId)
-          store.setPlus({ status: obj.status, via: 'webhook' });
+        if (obj.id === store.getPlus().subscriptionId) store.setPlus({ status: obj.status });
         break;
       case 'invoice.paid':
-        await refreshPlus('webhook');
-        break;
-      default:
+        await refreshPlus();
         break;
     }
   } catch (err) {
@@ -160,7 +148,8 @@ function createSession(order, origin) {
 }
 
 /**
- * Read the order's Checkout Session and mark the order paid once it is.
+ * Read the order's Checkout Session and mark the order paid once it is, or
+ * canceled once the session has expired unpaid (so it is not read again).
  * Called from the webhook, and from the API when no webhook is forwarded.
  */
 async function syncPayment(o, via) {
@@ -178,9 +167,18 @@ async function syncPayment(o, via) {
       chargeId: pi.latest_charge, // funds the transfers
     });
   }
+  if (session.status === 'expired') return store.updateOrder(o.id, { status: 'canceled' });
   // A redirect method (PayPay) that was declined or timed out comes back here.
   if (pi?.last_payment_error) return { ...o, paymentFailed: true };
   return o;
+}
+
+/** Close an order that was never paid. A paid order is left as it is. */
+async function cancelUnpaid(order) {
+  const o = await syncPayment(order, 'api'); // it may have been paid a moment ago
+  if (o.status !== 'awaiting_payment') return o;
+  await stripe.checkout.sessions.expire(o.checkoutSessionId).catch(() => {});
+  return store.updateOrder(o.id, { status: 'canceled' });
 }
 
 // Routes with :id or :role get the order or the role checked here, once.
@@ -197,7 +195,6 @@ app.param('role', (req, res, next, role) => {
 const dash = (p) => `https://dashboard.stripe.com/test/${p}`;
 
 async function enrichOrder(o) {
-  if (!o) return o;
   o = await syncPayment(o, 'api');
   const links = {
     payment: o.paymentIntentId && dash(`payments/${o.paymentIntentId}`),
@@ -214,7 +211,7 @@ app.get('/api/config', (req, res) => {
     commissionRate: COMMISSION_RATE,
     // Connected account per role: { id, url of its Dashboard page }, or null.
     accounts: Object.fromEntries(
-      Object.keys(ROLES).map((role) => {
+      ROLE_NAMES.map((role) => {
         const id = store.getAccount(role);
         return [role, id ? { id, url: dash(`connect/accounts/${id}`) } : null];
       }),
@@ -258,13 +255,11 @@ async function plusPrice() {
 }
 
 /** Read the subscription from Stripe and store its status. */
-async function refreshPlus(via = 'api') {
+async function refreshPlus() {
   const { subscriptionId } = store.getPlus();
-  if (!subscriptionId) return store.getPlus();
+  if (!subscriptionId) return;
   const sub = await stripe.subscriptions.retrieve(subscriptionId);
-  const patch = { status: sub.status, renewsAt: sub.items.data[0]?.current_period_end || null };
-  if (sub.status !== store.getPlus().status) patch.via = via;
-  return store.setPlus(patch);
+  store.setPlus({ status: sub.status, renewsAt: sub.items.data[0]?.current_period_end || null });
 }
 
 const plusView = () => {
@@ -272,15 +267,11 @@ const plusView = () => {
   return {
     active: plusActive(),
     status: p.status || 'none',
-    via: p.via || null,
     renewsAt: p.renewsAt || null,
     price: PLUS.price,
     minSubtotal: PLUS.minSubtotal,
     deliveryFee: DELIVERY_FEE,
-    links: {
-      subscription: p.subscriptionId ? dash(`subscriptions/${p.subscriptionId}`) : null,
-      customer: p.customerId ? dash(`customers/${p.customerId}`) : null,
-    },
+    subscriptionUrl: p.subscriptionId ? dash(`subscriptions/${p.subscriptionId}`) : null,
   };
 };
 
@@ -301,7 +292,7 @@ app.post('/api/plus/subscribe', async (req, res) => {
       expand: ['latest_invoice.confirmation_secret'],
     });
     const secret = sub.latest_invoice?.confirmation_secret?.client_secret;
-    if (secret) return res.json({ clientSecret: secret, subscriptionId: sub.id });
+    if (secret) return res.json({ clientSecret: secret });
   }
 
   let { customerId } = store.getPlus();
@@ -323,11 +314,8 @@ app.post('/api/plus/subscribe', async (req, res) => {
     expand: ['latest_invoice.confirmation_secret'],
     metadata: { product: 'foodnow_plus' },
   });
-  store.setPlus({ subscriptionId: sub.id, status: sub.status, via: null });
-  res.json({
-    clientSecret: sub.latest_invoice.confirmation_secret.client_secret,
-    subscriptionId: sub.id,
-  });
+  store.setPlus({ subscriptionId: sub.id, status: sub.status });
+  res.json({ clientSecret: sub.latest_invoice.confirmation_secret.client_secret });
 });
 
 // Ends the membership now, so the demo can be run again.
@@ -335,7 +323,7 @@ app.post('/api/plus/cancel', async (req, res) => {
   const { subscriptionId } = store.getPlus();
   if (subscriptionId) {
     await stripe.subscriptions.cancel(subscriptionId).catch(() => {});
-    store.setPlus({ status: 'canceled', via: 'api' });
+    store.setPlus({ status: 'canceled' });
   }
   res.json(plusView());
 });
@@ -370,8 +358,6 @@ app.get('/api/orders/:id/payment', async (req, res) => {
   const ch = pi.latest_charge;
   const bt = ch?.balance_transaction;
   res.json({
-    status: pi.status,
-    amount: pi.amount,
     method: ch?.payment_method_details?.type,
     wallet: ch?.payment_method_details?.card?.wallet?.type,
     brand: ch?.payment_method_details?.card?.brand,
@@ -398,7 +384,7 @@ app.post('/api/orders/:id/deliver', async (req, res) => {
       error: `Payment is not complete (${o.status})`,
     });
   }
-  const missing = ['restaurant', 'courier'].filter((r) => !store.getAccount(r));
+  const missing = ROLE_NAMES.filter((r) => !store.getAccount(r));
   if (missing.length) {
     return res.status(409).json({
       error: `No connected account yet for: ${missing.join(', ')}`,
@@ -407,7 +393,7 @@ app.post('/api/orders/:id/deliver', async (req, res) => {
 
   const done = new Set((o.transfers || []).map((t) => t.role));
   const transfers = [...(o.transfers || [])];
-  for (const role of ['restaurant', 'courier']) {
+  for (const role of ROLE_NAMES) {
     if (done.has(role)) continue;
     const t = await stripe.transfers.create(
       {
@@ -433,13 +419,15 @@ app.post('/api/orders/:id/deliver', async (req, res) => {
   res.json(await enrichOrder(o));
 });
 
+// The customer left checkout without paying. This never refunds.
+app.post('/api/orders/:id/abandon', async (req, res) => {
+  res.json(await cancelUnpaid(req.order));
+});
+
 // Cancel before delivery = refund only; nothing was transferred yet.
 app.post('/api/orders/:id/cancel', async (req, res) => {
-  const o = req.order;
-  if (o.status === 'awaiting_payment') {
-    await stripe.checkout.sessions.expire(o.checkoutSessionId).catch(() => {});
-    return res.json(store.updateOrder(o.id, { status: 'canceled' }));
-  }
+  const o = await cancelUnpaid(req.order);
+  if (o.status === 'canceled') return res.json(o);
   if (!['paid', 'picked_up'].includes(o.status)) {
     return res.status(409).json({
       error:
@@ -470,13 +458,13 @@ app.post('/api/connect/:role/onboard', async (req, res) => {
     // the account gets the Express dashboard. "recipient" lets it receive
     // transfers into a Stripe balance; Stripe-owned losses also require "merchant".
     const acct = await stripe.v2.core.accounts.create({
-      display_name: cfg.business_profile.name || `FoodNow ${role}`,
+      display_name: cfg.displayName,
       contact_email: `${role}@example.com`,
       dashboard: 'express',
-      identity: { country: 'jp', entity_type: cfg.business_type },
+      identity: { country: 'jp', entity_type: cfg.entityType },
       configuration: {
         merchant: {
-          mcc: cfg.business_profile.mcc,
+          mcc: cfg.mcc,
           capabilities: { card_payments: { requested: true } },
         },
         recipient: {
@@ -499,7 +487,7 @@ app.post('/api/connect/:role/onboard', async (req, res) => {
       },
     },
   });
-  res.json({ url: link.url, accountId });
+  res.json({ url: link.url });
 });
 
 app.post('/api/connect/:role/dashboard', async (req, res) => {
@@ -511,9 +499,8 @@ app.post('/api/connect/:role/dashboard', async (req, res) => {
 });
 
 app.get('/api/connect/:role', async (req, res) => {
-  const { role } = req.params;
-  const id = store.getAccount(role);
-  if (!id) return res.json({ role, connected: false });
+  const id = store.getAccount(req.params.role);
+  if (!id) return res.json({ connected: false });
 
   const opts = { stripeAccount: id };
   const [acct, v2, balance, payouts, transfers, txns] = await Promise.all([
@@ -538,7 +525,6 @@ app.get('/api/connect/:role', async (req, res) => {
     .sort((a, b) => a.arrival_date - b.arrival_date)[0];
 
   res.json({
-    role,
     connected: true,
     accountId: id,
     detailsSubmitted: acct.details_submitted,

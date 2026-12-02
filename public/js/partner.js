@@ -55,7 +55,9 @@ let timer = null;
 let busy = false; // true while a courier action is in flight; pauses the refresh
 
 render();
-timer = setInterval(load, 4000);
+// Each load reads the balance, payouts and transfers from Stripe. Other screens
+// in this browser announce order changes (below), so this is only the fallback.
+timer = setInterval(load, 10000);
 onAnnounce((m) => m.type === 'order-updated' && load());
 load();
 

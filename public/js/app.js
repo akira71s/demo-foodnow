@@ -22,15 +22,11 @@ const state = {
   screen: null,
   plus: null,
   trackingId: null,
-  order: null, // { id, clientSecret } of the order on the checkout screen
-  plusSecret: null, // client secret of the FoodNow+ sign-up on the plus screen
-  lastOrder: null,
+  orderId: null, // the unpaid order on the checkout screen
 };
 
 const params = new URLSearchParams(location.search);
 
-const restName = () => state.menu.restaurant.name;
-const restEta = () => state.menu.restaurant.eta;
 const payLabel = () => `Pay ${yen(state.quote.total)}`;
 const isPlus = () => Boolean(state.plus?.active);
 // Delivery fee row: members see the list price struck through, then ¥0.
@@ -233,8 +229,8 @@ function showMenu() {
     <main class="screen"><div class="content">
       <div class="hero">
         <div class="emoji">🍜</div>
-        <h2>${esc(restName())}</h2>
-        <div class="meta"><span>★ ${restaurant.rating}</span><span>${esc(restaurant.area)}</span><span>${esc(restEta())}</span><span>Delivery ${yen(isPlus() ? 0 : state.plus.deliveryFee)}</span></div>
+        <h2>${esc(restaurant.name)}</h2>
+        <div class="meta"><span>★ ${restaurant.rating}</span><span>${esc(restaurant.area)}</span><span>${esc(restaurant.eta)}</span><span>Delivery ${yen(isPlus() ? 0 : state.plus.deliveryFee)}</span></div>
       </div>
       <button class="plus-banner ${isPlus() ? 'member' : ''}" id="plus">
         <span class="plus-mark">+</span>
@@ -288,68 +284,73 @@ async function refreshCart() {
 }
 
 // ---------------- Checkout ----------------
+/** What the customer pays for: the lines, the delivery fee and the total. */
+const orderSummary = (q) => `
+        <div class="row" style="margin-bottom:8px"><b>${esc(state.menu.restaurant.name)}</b><span class="muted" style="font-size:13px">${esc(state.menu.restaurant.eta)}</span></div>
+        ${q.lines.map((l) => `<div class="sum-row"><span>${esc(l.name)} × ${l.qty}</span><span>${yen(l.amount)}</span></div>`).join('')}
+        <div class="sum-row">${feeLabel(q)}${feeCell(q)}</div>
+        <div class="sum-row total"><span>Total</span><span>${yen(q.total)}</span></div>`;
+
 async function showCheckout() {
   if (state.checkingOut) return; // ignore double taps
   state.checkingOut = true;
   setTimeout(() => (state.checkingOut = false), 1500);
   state.screen = 'checkout';
-  state.order = null;
+  state.orderId = null;
   window.scrollTo(0, 0);
-  renderCheckout();
-
-  // One order = one Checkout Session for the full amount, created on the server.
-  try {
-    const created = await post('/api/orders', { cart: state.cart });
-    state.order = { id: created.orderId, clientSecret: created.clientSecret };
-    announce('order', { id: created.orderId });
-    if (state.screen === 'checkout') mountOrderForm();
-  } catch (e) {
-    showFormError(e.message);
-  }
-}
-
-function renderCheckout() {
-  const q = state.quote;
   root.innerHTML = `
     <header class="appbar solid">
       <button class="icon-btn flat" id="back" aria-label="Back">←</button>
       <h1>Checkout</h1>
     </header>
     <main class="screen"><div class="content">
-      <div class="card">
-        <div class="row" style="margin-bottom:8px"><b>${esc(restName())}</b><span class="muted" style="font-size:13px">${esc(restEta())}</span></div>
-        ${q.lines.map((l) => `<div class="sum-row"><span>${esc(l.name)} × ${l.qty}</span><span>${yen(l.amount)}</span></div>`).join('')}
-        <div class="sum-row">${feeLabel(q)}${feeCell(q)}</div>
-        <div class="sum-row total"><span>Total</span><span>${yen(q.total)}</span></div>
-      </div>
+      <div class="card" id="summary">${orderSummary(state.quote)}</div>
       <p class="section-t">Payment method</p>
       ${paymentCard()}
     </div></main>
     <div class="bottom-bar"><button class="btn block pay-btn" id="pay" disabled>${payLabel()}</button></div>`;
-  root.querySelector('#back').onclick = showMenu;
+  root.querySelector('#back').onclick = () => {
+    if (state.orderId) abandon(state.orderId);
+    showMenu();
+  };
   wireCopyButton();
-  if (state.order) mountOrderForm();
-}
-
-async function mountOrderForm() {
   const card = root.querySelector('#paycard');
-  const { id, clientSecret } = state.order;
+
   try {
+    // One order = one Checkout Session for the full amount, created on the server.
+    const { orderId, clientSecret, quote } = await post('/api/orders', { cart: state.cart });
+    if (!card.isConnected) return abandon(orderId); // the customer already left this screen
+    state.orderId = orderId;
+    announce('order', { id: orderId });
+    // The server's prices are the ones charged. Show them, in case the cart
+    // changed after the last quote reached this page.
+    state.quote = quote;
+    root.querySelector('#summary').innerHTML = orderSummary(quote);
+    root.querySelector('#pay').textContent = payLabel();
+
     const source = await orderPayment(clientSecret);
-    if (!card.isConnected) return; // the screen was drawn again in the meantime
+    if (!card.isConnected) return;
     mountPaymentForm({
       source,
       button: root.querySelector('#pay'),
       label: payLabel,
       walletButton: 'order',
       onPaid() {
-        history.replaceState(null, '', `/app?order=${id}`);
-        showTracking(id);
+        state.orderId = null;
+        history.replaceState(null, '', `/app?order=${orderId}`);
+        showTracking(orderId);
       },
     });
   } catch (e) {
     showFormError(e.message);
   }
+}
+
+/** Close the unpaid order of a checkout the customer left. The server never refunds here. */
+function abandon(orderId) {
+  post(`/api/orders/${orderId}/abandon`)
+    .then(() => announce('order-updated', { id: orderId }))
+    .catch(() => {});
 }
 
 // ---------------- FoodNow+ (delivery pass, Stripe Billing) ----------------
@@ -358,21 +359,7 @@ const joinLabel = () => `Start FoodNow+ · ${yen(state.plus.price)}/month`;
 async function showPlus() {
   stopPolling();
   state.screen = 'plus';
-  state.plusSecret = null;
   window.scrollTo(0, 0);
-  renderPlus();
-  if (isPlus()) return;
-
-  // The server creates the Customer and the Subscription; the first month is paid here.
-  try {
-    state.plusSecret = (await post('/api/plus/subscribe')).clientSecret;
-    if (state.screen === 'plus') mountPlusForm();
-  } catch (e) {
-    showFormError(e.message);
-  }
-}
-
-function renderPlus() {
   const p = state.plus;
   const benefits = [
     `¥0 delivery on orders over ${yen(p.minSubtotal)}`,
@@ -425,17 +412,22 @@ function renderPlus() {
     <div class="bottom-bar"><button class="btn orange block pay-btn" id="join" disabled>${joinLabel()}</button></div>`;
   root.querySelector('#back').onclick = showMenu;
   wireCopyButton();
-  if (state.plusSecret) mountPlusForm();
-}
+  const card = root.querySelector('#paycard');
 
-function mountPlusForm() {
-  mountPaymentForm({
-    source: subscriptionPayment(state.plusSecret, `${location.origin}/app`),
-    button: root.querySelector('#join'),
-    label: joinLabel,
-    walletButton: 'subscribe',
-    onPaid: welcomePlus,
-  });
+  try {
+    // The server creates the Customer and the Subscription; the first month is paid here.
+    const { clientSecret } = await post('/api/plus/subscribe');
+    if (!card.isConnected) return; // the customer already left this screen
+    mountPaymentForm({
+      source: subscriptionPayment(clientSecret, `${location.origin}/app`),
+      button: root.querySelector('#join'),
+      label: joinLabel,
+      walletButton: 'subscribe',
+      onPaid: welcomePlus,
+    });
+  } catch (e) {
+    showFormError(e.message);
+  }
 }
 
 async function welcomePlus() {
@@ -472,7 +464,6 @@ function renderTrackingShell() {
   root.querySelector('#home').onclick = () => {
     history.replaceState(null, '', '/app');
     state.cart = { ...state.menu.defaultCart };
-    state.lastOrder = null;
     showMenu();
   };
 }
@@ -493,7 +484,6 @@ async function refreshTracking() {
     const order = await api(`/api/orders/${id}`);
     // The user may have left this screen while the request was in flight.
     if (state.screen !== 'tracking' || state.trackingId !== id) return;
-    state.lastOrder = order;
     renderTracking(order);
   } catch (e) {
     toast(e.message, 'error');
@@ -524,7 +514,7 @@ function renderTracking(o) {
       </div>`;
     el.querySelector('#retry').onclick = () => {
       history.replaceState(null, '', '/app');
-      state.lastOrder = null;
+      abandon(o.id);
       state.checkingOut = false;
       showCheckout();
     };
