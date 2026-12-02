@@ -1,0 +1,177 @@
+/* Phone-app shell shared by the consumer app and the partner (restaurant / courier) app. */
+html,
+body {
+  height: 100%;
+}
+body {
+  background: #e9e6dd;
+}
+.phone {
+  max-width: 430px;
+  min-height: 100%;
+  margin: 0 auto;
+  background: var(--bg);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (min-width: 500px) {
+  .phone {
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 20px 60px rgba(22, 33, 58, 0.12);
+  }
+}
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  background: rgba(246, 244, 238, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid transparent;
+}
+.appbar.solid {
+  border-bottom-color: var(--line);
+}
+.appbar h1 {
+  font-size: 17px;
+  margin: 0;
+  font-weight: 700;
+  flex: 1;
+  text-align: center;
+}
+.icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  flex: none;
+}
+.icon-btn.flat {
+  box-shadow: none;
+  background: transparent;
+}
+.screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.content {
+  padding: 4px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+}
+.card {
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 16px;
+}
+.section-t {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-3);
+  margin: 6px 2px -4px;
+  letter-spacing: 0.02em;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sum-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+  color: var(--ink-2);
+}
+.sum-row.total {
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 18px;
+  border-top: 1px dashed var(--line);
+  margin-top: 6px;
+  padding-top: 10px;
+}
+
+.bottom-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg) 70%, rgba(246, 244, 238, 0));
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg);
+  border-radius: 999px;
+  padding: 3px;
+}
+.stepper button {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--card);
+  font-size: 17px;
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.stepper button.add {
+  background: var(--navy);
+  color: #fff;
+}
+.stepper span {
+  min-width: 22px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+.list > * + * {
+  border-top: 1px solid var(--line);
+}
+.list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+}
+.list-item .grow {
+  flex: 1;
+  min-width: 0;
+}
+.list-item .t {
+  font-weight: 700;
+}
+.list-item .s {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* Inside the stage page's phone frame: leave room for the notch. */
+.framed .appbar {
+  padding-top: 48px;
+}
+.framed .top {
+  padding-top: 50px;
+}

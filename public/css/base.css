@@ -1,0 +1,215 @@
+:root {
+  --navy: #16213a;
+  --navy-2: #24304d;
+  --orange: #e4572e;
+  --orange-soft: #fdeee8;
+  --violet: #4b3fd1;
+  --violet-soft: #ecebfb;
+  --green: #1f8a5b;
+  --green-soft: #e3f3eb;
+  --amber: #b7791f;
+  --amber-soft: #fbf1df;
+  --red: #c2352b;
+  --ink: #16213a;
+  --ink-2: #4a5468;
+  --ink-3: #7b8496;
+  --line: #e6e3da;
+  --bg: #f6f4ee;
+  --card: #ffffff;
+  --radius: 16px;
+  --shadow: 0 1px 2px rgba(22, 33, 58, 0.06), 0 6px 20px rgba(22, 33, 58, 0.06);
+  --font: 'Noto Sans JP', 'Hiragino Sans', system-ui, sans-serif;
+  --display: 'Outfit', 'Noto Sans JP', system-ui, sans-serif;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+}
+body {
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  font-size: 15px;
+  line-height: 1.5;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+a {
+  color: var(--violet);
+}
+.yen::before {
+  content: '¥';
+}
+.muted {
+  color: var(--ink-3);
+}
+.mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.hidden {
+  display: none !important;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 18px;
+  font-weight: 700;
+  background: var(--navy);
+  color: #fff;
+  transition:
+    transform 0.08s ease,
+    background 0.15s ease;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.btn.orange {
+  background: var(--orange);
+}
+.btn.violet {
+  background: var(--violet);
+}
+.btn.ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1.5px solid var(--line);
+}
+.btn.block {
+  width: 100%;
+}
+.btn.sm {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+.badge.green {
+  background: var(--green-soft);
+  color: var(--green);
+}
+.badge.amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.badge.orange {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+.badge.gray {
+  background: #eeece6;
+  color: var(--ink-2);
+}
+.badge.red {
+  background: #fbe5e3;
+  color: var(--red);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: var(--navy);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+  z-index: 100;
+  box-shadow: var(--shadow);
+  max-width: calc(100% - 32px);
+  animation: toast-in 0.2s ease both;
+}
+.toast.error {
+  background: var(--red);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.7s linear infinite;
+  display: inline-block;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* FoodNow logo: plate clock + "Food" + orange "Now" badge.
+   The ring and "Food" follow currentColor; the hands and badge are always orange. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22em;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--navy);
+  white-space: nowrap;
+  flex: none;
+}
+.brand svg {
+  width: 1.2em;
+  height: 1.2em;
+  flex: none;
+  margin-right: 0.12em;
+}
+.brand .now {
+  background: var(--orange);
+  color: #fff;
+  border-radius: 999px;
+  padding: 0.1em 0.4em 0.14em;
+}
+.brand.dark {
+  color: #f6f4ee;
+}
+a.brand {
+  text-decoration: none;
+  cursor: pointer;
+}
+a.brand:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
