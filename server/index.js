@@ -50,17 +50,13 @@ for (const role of ['restaurant', 'courier']) {
 
 const ROLES = {
   restaurant: {
-    label: 'レストラン',
-    labelEn: 'restaurant',
     business_type: 'company',
     business_profile: {
       mcc: '5812', // eating places & restaurants
-      name: RESTAURANT.nameEn,
+      name: RESTAURANT.name,
     },
   },
   courier: {
-    label: '配達員',
-    labelEn: 'courier',
     business_type: 'individual',
     business_profile: {
       mcc: '4215', // courier services
@@ -132,8 +128,7 @@ app.use(express.static(path.resolve('public'), { extensions: ['html'] }));
 
 // ---------- Helpers ----------
 /** The Checkout Session that collects an order's payment. */
-function createSession(order, { locale, origin }) {
-  const en = locale === 'en';
+function createSession(order, origin) {
   const line = (name, unit_amount, quantity = 1) => ({
     quantity,
     price_data: { currency: 'jpy', unit_amount, product_data: { name } },
@@ -144,19 +139,19 @@ function createSession(order, { locale, origin }) {
     // Which methods show (cards, wallets, Link, PayPay…) is set per market in
     // the Dashboard: Settings → Payment methods.
     line_items: [
-      ...order.lines.map((l) => line(en ? l.nameEn : l.name, l.unit, l.qty)),
-      ...(order.deliveryFee ? [line(en ? 'Delivery fee' : '配送料', order.deliveryFee)] : []),
+      ...order.lines.map((l) => line(l.name, l.unit, l.qty)),
+      ...(order.deliveryFee ? [line('Delivery fee', order.deliveryFee)] : []),
     ],
-    locale: en ? 'en' : 'ja',
+    locale: 'en',
     customer_email: CUSTOMER.email,
     // Redirect methods (PayPay) come back here.
     return_url: `${origin || PUBLIC_URL}/app?order=${order.id}`,
     payment_intent_data: {
       transfer_group: order.id, // ties the charge to the transfers made at delivery
-      description: `FoodNow order ${order.id} · ${RESTAURANT.nameEn}`,
+      description: `FoodNow order ${order.id} · ${RESTAURANT.name}`,
       metadata: {
         order_id: order.id,
-        restaurant: RESTAURANT.nameEn,
+        restaurant: RESTAURANT.name,
         foodnow_plus: String(order.plus),
       },
     },
@@ -297,10 +292,7 @@ app.get('/api/plus', async (req, res) => {
 
 app.post('/api/plus/subscribe', async (req, res) => {
   await refreshPlus();
-  if (plusActive())
-    return res
-      .status(409)
-      .json({ error: 'すでに FoodNow+ の会員です', errorEn: 'Already a FoodNow+ member' });
+  if (plusActive()) return res.status(409).json({ error: 'Already a FoodNow+ member' });
 
   // Reopening the screen reuses the unpaid subscription instead of making another.
   const pending = store.getPlus();
@@ -351,15 +343,12 @@ app.post('/api/plus/cancel', async (req, res) => {
 // ---------- Orders ----------
 app.post('/api/orders', async (req, res) => {
   const quote = priceCart(req.body?.cart, { plus: plusActive() });
-  if (quote.lines.length === 0)
-    return res.status(400).json({ error: 'カートが空です', errorEn: 'Your cart is empty' });
+  if (quote.lines.length === 0) return res.status(400).json({ error: 'Your cart is empty' });
 
   const id = `FN-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
   const order = { id, createdAt: Date.now(), status: 'awaiting_payment', ...quote, transfers: [] };
-  const session = await createSession(order, {
-    locale: req.body?.locale, // names the line items in the page's language
-    origin: req.get('origin'), // so the return URL also works over a tunnel
-  });
+  // The page's origin, so the return URL also works over a tunnel.
+  const session = await createSession(order, req.get('origin'));
   store.putOrder({ ...order, checkoutSessionId: session.id });
   res.json({ orderId: id, clientSecret: session.client_secret, quote });
 });
@@ -406,15 +395,13 @@ app.post('/api/orders/:id/deliver', async (req, res) => {
   let o = await enrichOrder(req.order);
   if (!['paid', 'picked_up', 'delivered'].includes(o.status)) {
     return res.status(409).json({
-      error: `支払いが完了していません(${o.status})`,
-      errorEn: `Payment is not complete (${o.status})`,
+      error: `Payment is not complete (${o.status})`,
     });
   }
   const missing = ['restaurant', 'courier'].filter((r) => !store.getAccount(r));
   if (missing.length) {
     return res.status(409).json({
-      error: `接続アカウントが未登録です: ${missing.map((r) => ROLES[r].label).join('、')}`,
-      errorEn: `No connected account yet for: ${missing.map((r) => ROLES[r].labelEn).join(', ')}`,
+      error: `No connected account yet for: ${missing.join(', ')}`,
     });
   }
 
@@ -430,7 +417,7 @@ app.post('/api/orders/:id/deliver', async (req, res) => {
         transfer_group: o.id,
         // Funds the transfer from this charge, so it works while the charge is still pending.
         source_transaction: o.chargeId,
-        description: `${o.id} · ${ROLES[role].label}`,
+        description: `${o.id} · ${role}`,
         metadata: { order_id: o.id, role },
       },
       { idempotencyKey: `tr-${o.id}-${role}` },
@@ -455,8 +442,7 @@ app.post('/api/orders/:id/cancel', async (req, res) => {
   }
   if (!['paid', 'picked_up'].includes(o.status)) {
     return res.status(409).json({
-      error: '配達完了後のキャンセルは、返金と送金の取り消しが必要です(このデモでは対象外)',
-      errorEn:
+      error:
         'After delivery, a cancellation needs a refund and transfer reversals (not covered in this demo)',
     });
   }
@@ -484,7 +470,7 @@ app.post('/api/connect/:role/onboard', async (req, res) => {
     // the account gets the Express dashboard. "recipient" lets it receive
     // transfers into a Stripe balance; Stripe-owned losses also require "merchant".
     const acct = await stripe.v2.core.accounts.create({
-      display_name: cfg.business_profile.name || `FoodNow ${cfg.label}`,
+      display_name: cfg.business_profile.name || `FoodNow ${role}`,
       contact_email: `${role}@example.com`,
       dashboard: 'express',
       identity: { country: 'jp', entity_type: cfg.business_type },
@@ -519,7 +505,7 @@ app.post('/api/connect/:role/onboard', async (req, res) => {
 app.post('/api/connect/:role/dashboard', async (req, res) => {
   const { role } = req.params;
   const id = store.getAccount(role);
-  if (!id) return res.status(409).json({ error: '未登録です', errorEn: 'Not registered yet' });
+  if (!id) return res.status(409).json({ error: 'Not registered yet' });
   const link = await stripe.accounts.createLoginLink(id);
   res.json({ url: link.url });
 });

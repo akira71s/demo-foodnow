@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -207,95 +207,58 @@
       >
       <span class="t"
         >× Accenture × Stripe ·
-        <span
-          data-ja="¥2,300 の注文を、配達完了後に3者へ分配する(テスト環境)"
-          data-en="Split a ¥2,300 order three ways after delivery (test mode)"
-        ></span
-      ></span>
-      <a href="/app" target="_blank" data-ja="消費者アプリ" data-en="Customer app"></a
-      ><a href="/ops" target="_blank">Ops</a
-      ><a
-        href="/partner?role=restaurant"
-        target="_blank"
-        data-ja="レストラン"
-        data-en="Restaurant"
-      ></a
-      ><a href="/partner?role=courier" target="_blank" data-ja="配達員" data-en="Courier"></a>
-      <span id="lang"></span>
+        <span>Split a ¥2,300 order three ways after delivery (test mode)</span></span
+      >
+      <a href="/app" target="_blank">Customer app</a><a href="/ops" target="_blank">Ops</a
+      ><a href="/partner?role=restaurant" target="_blank">Restaurant</a
+      ><a href="/partner?role=courier" target="_blank">Courier</a>
     </div>
     <div class="stage">
       <div class="slot">
-        <div class="label">
-          <span class="n">1</span
-          ><span data-ja="消費者アプリ — 支払う" data-en="Customer app — pay"></span>
-        </div>
+        <div class="label"><span class="n">1</span><span>Customer app — pay</span></div>
         <div class="device-wrap">
           <div class="device">
-            <iframe src="/app" title="消費者アプリ" allow="payment *; clipboard-write"></iframe>
+            <iframe src="/app" title="Customer app" allow="payment *; clipboard-write"></iframe>
           </div>
         </div>
       </div>
       <div class="slot">
         <div class="label">
-          <span class="n">2</span
-          ><span data-ja="FoodNow Ops — お金の流れ" data-en="FoodNow Ops — money flow"></span>
-          <span class="n">3</span><span data-ja="ダッシュボード" data-en="Dashboard"></span>
+          <span class="n">2</span><span>FoodNow Ops — money flow</span> <span class="n">3</span
+          ><span>Dashboard</span>
         </div>
         <div class="ops"><iframe src="/ops" title="FoodNow Ops"></iframe></div>
       </div>
       <div class="slot">
         <div class="label">
-          <span class="n">4</span
-          ><span data-ja="配達員がお届け完了 → 残高" data-en="Courier delivers → balances"></span>
+          <span class="n">4</span><span>Courier delivers → balances</span>
           <span class="seg"
-            ><button
-              class="on"
-              data-role="restaurant"
-              data-ja="レストラン"
-              data-en="Restaurant"
-            ></button
-            ><button data-role="courier" data-ja="配達員" data-en="Courier"></button
-          ></span>
+            ><button class="on" data-role="restaurant">Restaurant</button
+            ><button data-role="courier">Courier</button></span
+          >
         </div>
         <div class="device-wrap">
           <div class="device">
-            <iframe id="partner" src="/partner?role=restaurant" title="パートナーアプリ"></iframe>
+            <iframe id="partner" src="/partner?role=restaurant" title="Partner app"></iframe>
           </div>
         </div>
       </div>
     </div>
     <div class="narrow">
       <a href="/app"
-        ><b data-ja="1. 消費者アプリ" data-en="1. Customer app"></b
-        ><span
-          data-ja="メニュー → カード / Apple Pay / Google Pay で ¥2,300 を支払う"
-          data-en="Menu → pay ¥2,300 by card, Apple Pay or Google Pay"
-        ></span
-      ></a>
+        ><b>1. Customer app</b><span>Menu → pay ¥2,300 by card, Apple Pay or Google Pay</span></a
+      >
       <a href="/ops"
-        ><b>2. FoodNow Ops</b
-        ><span
-          data-ja="お金の流れ、Radar、手数料、Webhook、ダッシュボードへのリンク"
-          data-en="Money flow, Radar, fees, webhooks and Dashboard links"
-        ></span
-      ></a>
+        ><b>2. FoodNow Ops</b><span>Money flow, Radar, fees, webhooks and Dashboard links</span></a
+      >
       <a href="/partner?role=restaurant"
-        ><b data-ja="3. レストランアプリ" data-en="3. Restaurant app"></b
-        ><span data-ja="残高と次回の入金" data-en="Balance and next payout"></span
-      ></a>
+        ><b>3. Restaurant app</b><span>Balance and next payout</span></a
+      >
       <a href="/partner?role=courier"
-        ><b data-ja="4. 配達員アプリ" data-en="4. Courier app"></b
-        ><span
-          data-ja="受け取り → お届け完了で送金2件、報酬と次回の入金"
-          data-en="Pick up → deliver triggers 2 transfers; earnings and next payout"
-        ></span
-      ></a>
+        ><b>4. Courier app</b
+        ><span>Pick up → deliver triggers 2 transfers; earnings and next payout</span></a
+      >
     </div>
-    <script type="module">
-      import { langToggle, applyLang } from '/js/common.js';
-      document.getElementById('lang').outerHTML = langToggle('dark');
-      applyLang();
-    </script>
     <script>
       // Scale the phones to fit the window height.
       function fit() {

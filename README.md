@@ -11,7 +11,6 @@ A demo for the FoodNow × Accenture × Stripe proposal. A ¥2,300 order is split
 | FoodNow Ops  | `/ops`                                 | Money flow, Radar result, Stripe fee, webhook log, Dashboard links, FoodNow+ status         |
 | Partner app  | `/partner?role=restaurant` / `courier` | Connect sign-up, balance, next payout. The courier marks orders "Picked up" and "Delivered" |
 
-- The **JA / EN** switch on each screen changes the language (English by default). Switching on the stage switches all three screens. You can also open a page with `?lang=ja`.
 - The FoodNow logo goes back to that screen's home.
 
 ## Demo flow (slide 5)
@@ -73,7 +72,7 @@ sequenceDiagram
 - The server sends each dish and the delivery fee as a line item, so the amount is never set by the client.
 - Wallets appear only in the Express Checkout Element. Stripe leaves them out of the Payment Element so each method shows once.
 - A card payment finishes on the same screen (`redirect: 'if_required'`). PayPay leaves for PayPay's page and returns to the order's tracking screen.
-- The fields take their language from the Stripe.js instance. When the customer switches JA / EN on the checkout screen, the form is mounted again from a new instance, on the same Checkout Session.
+- Stripe's fields are set to English (`locale: 'en'` on Stripe.js and on the Checkout Session), whatever the browser's language is.
 - A Checkout Session needs the buyer's email. The demo has one consumer, so the server sends a fixed test address ([server/menu.js](server/menu.js)).
 - A native iOS or Android app would use Stripe's mobile SDK instead. The closest match to this screen there is the embedded Payment Element, which also sits inside the app's own checkout screen.
 

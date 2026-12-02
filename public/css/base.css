@@ -174,39 +174,6 @@ a {
   }
 }
 
-/* JA | EN switch */
-.lang-toggle {
-  display: inline-flex;
-  background: rgba(22, 33, 58, 0.08);
-  border-radius: 999px;
-  padding: 2px;
-  flex: none;
-}
-.lang-toggle button {
-  border: 0;
-  background: transparent;
-  border-radius: 999px;
-  padding: 3px 9px;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
-}
-.lang-toggle button.on {
-  background: var(--navy);
-  color: #fff;
-}
-.lang-toggle.dark {
-  background: rgba(255, 255, 255, 0.14);
-}
-.lang-toggle.dark button {
-  color: rgba(255, 255, 255, 0.7);
-}
-.lang-toggle.dark button.on {
-  background: #fff;
-  color: var(--navy);
-}
-
 /* FoodNow logo: plate clock + "Food" + orange "Now" badge.
    The ring and "Food" follow currentColor; the hands and badge are always orange. */
 .brand {

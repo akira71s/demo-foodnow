@@ -1,65 +1,50 @@
 // Prices live on the server. The client only sends item IDs and quantities.
-// Each label has a Japanese and an English version for the JA / EN toggle.
 export const RESTAURANT = {
-  name: '麺処 さくら',
-  nameEn: 'Menya Sakura',
-  area: '渋谷',
-  areaEn: 'Shibuya',
-  eta: '25–35分',
-  etaEn: '25–35 min',
+  name: 'Menya Sakura',
+  area: 'Shibuya',
+  eta: '25–35 min',
   rating: 4.7,
 };
 
 // The demo's one consumer.
 export const CUSTOMER = {
-  address: '渋谷区神宮前 3-1',
-  addressEn: 'Jingumae 3-1, Shibuya',
+  address: 'Jingumae 3-1, Shibuya',
   email: 'customer@example.com', // Checkout Sessions need the buyer's email
 };
 
 export const MENU = [
   {
     id: 'ramen',
-    name: '醤油ラーメン',
-    nameEn: 'Shoyu Ramen',
-    desc: '鶏ガラと魚介のWスープ',
-    descEn: 'Chicken and seafood double broth',
+    name: 'Shoyu Ramen',
+    desc: 'Chicken and seafood double broth',
     price: 1000,
     emoji: '🍜',
   },
   {
     id: 'gyoza',
-    name: '焼き餃子(6個)',
-    nameEn: 'Pan-fried Gyoza (6)',
-    desc: '羽根つき、自家製の皮',
-    descEn: 'Crispy skirt, house-made wrappers',
+    name: 'Pan-fried Gyoza (6)',
+    desc: 'Crispy skirt, house-made wrappers',
     price: 600,
     emoji: '🥟',
   },
   {
     id: 'karaage',
-    name: '鶏の唐揚げ',
-    nameEn: 'Chicken Karaage',
-    desc: '醤油ベースの下味',
-    descEn: 'Soy-marinated fried chicken',
+    name: 'Chicken Karaage',
+    desc: 'Soy-marinated fried chicken',
     price: 400,
     emoji: '🍗',
   },
   {
     id: 'rice',
-    name: 'チャーシュー丼',
-    nameEn: 'Chashu Rice Bowl',
-    desc: '炙りチャーシューとねぎ',
-    descEn: 'Seared pork and green onion',
+    name: 'Chashu Rice Bowl',
+    desc: 'Seared pork and green onion',
     price: 450,
     emoji: '🍚',
   },
   {
     id: 'tea',
-    name: '烏龍茶',
-    nameEn: 'Oolong Tea',
-    desc: '500ml',
-    descEn: '500 ml',
+    name: 'Oolong Tea',
+    desc: '500 ml',
     price: 180,
     emoji: '🥤',
   },
@@ -91,7 +76,6 @@ export function priceCart(cart, { plus = false } = {}) {
     lines.push({
       id,
       name: item.name,
-      nameEn: item.nameEn,
       qty: q,
       unit: item.price,
       amount: item.price * q,
