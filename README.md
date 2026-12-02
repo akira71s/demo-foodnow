@@ -197,3 +197,12 @@ A git pre-commit hook (husky + lint-staged) does the same automatically on every
 | `public/`                          | The four screens (`app`, `ops`, `partner`, stage) and the shared `js/common.js` |
 
 `.env` and `data/` are excluded from git.
+
+# Commands for Demo
+
+1. Run `npm run demo`
+
+2. Run `ngrok http --domain=symphonic-preheated-trusting.ngrok-free.dev 4242` in another terminal
+
+3. Go to https://symphonic-preheated-trusting.ngrok-free.dev
+
