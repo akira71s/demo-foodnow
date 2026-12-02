@@ -2,6 +2,9 @@
 
 A demo for the FoodNow × Accenture × Stripe proposal. A ¥2,300 order is split three ways after delivery: the restaurant, the courier, and FoodNow. It runs in Stripe's test environment, so no real money moves.
 
+<img width="2784" height="1676" alt="image" src="https://github.com/user-attachments/assets/4804302e-7a73-46ed-9ded-f4c4aaade344" />
+
+
 ## Screens
 
 | Screen       | URL                                    | What it shows                                                                               |
