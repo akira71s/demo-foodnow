@@ -25,7 +25,7 @@ If time allows, join FoodNow+ from the banner in the customer app. In Ops, "Rese
 
 ## Money flow (separate charges and transfers)
 
-1. Each order creates one PaymentIntent (¥2,300, `transfer_group` = order number).
+1. Each order creates one Checkout Session (`ui_mode: elements`, ¥2,300). The customer pays it in the app with the Payment Element, and the payment carries `transfer_group` = order number.
 2. "Mark as delivered" in the courier app creates two Transfers: ¥1,500 to the restaurant (¥2,000 of food minus 25% commission) and ¥300 to the courier (the delivery fee).
 3. ¥500 stays with FoodNow. Stripe's fee comes out of that, and Ops shows the net.
 4. A cancellation before delivery is only a refund, because nothing has been transferred yet.
@@ -35,6 +35,47 @@ Notes:
 - Each transfer is tied to the original payment with `source_transaction`. That lets it go out before the card payment settles, and the recipient's funds become available on the same day as the original payment. This is why partner balances show as pending.
 - Prices and the split are calculated on the server ([server/menu.js](server/menu.js)). The client sends only item IDs and quantities.
 - The "Picked up" and "Delivered" buttons in Ops are manual overrides. In production, the order service does the same work when the courier app reports the delivery.
+
+## Payment architecture
+
+The customer app is a web page, so it uses Stripe.js, not the mobile SDKs. The payment form is part of FoodNow's own checkout screen; the customer never leaves it for a card payment.
+
+| Part                    | Stripe product                                                  | Where                                                   |
+| ----------------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
+| Order payment           | Checkout Sessions API with `ui_mode: elements`                  | `createSession()` in [server/index.js](server/index.js) |
+| Wallet button           | Express Checkout Element (Apple Pay, Google Pay)                | `mountPaymentForm()` in [app.js](public/js/app.js)      |
+| Card and PayPay fields  | Payment Element, tabs layout                                    | `mountPaymentForm()` in [app.js](public/js/app.js)      |
+| Payout split            | Connect, separate charges and transfers                         | `/api/orders/:id/deliver`                               |
+| Partner accounts        | Connect Accounts v2 with Stripe-hosted sign-up                  | `/api/connect/:role/onboard`                            |
+| FoodNow+ membership     | Billing subscription; the first invoice uses the same two forms | `/api/plus/subscribe`                                   |
+| Payment status          | Webhooks, with an API read as fallback                          | `/webhook`, `syncPayment()`                             |
+| Fraud check, Stripe fee | Radar result and balance transaction, read for Ops              | `/api/orders/:id/payment`                               |
+
+How one order is paid:
+
+```mermaid
+sequenceDiagram
+    participant App as Customer app (Stripe.js)
+    participant Server as FoodNow server
+    participant Stripe
+    App->>Server: POST /api/orders (item IDs and quantities)
+    Server->>Stripe: Create Checkout Session (line items, transfer_group = order number)
+    Stripe-->>Server: client secret
+    Server-->>App: order number, client secret
+    App->>Stripe: initCheckoutElementsSdk, mount the two elements
+    App->>Stripe: actions.confirm() when the customer pays
+    Stripe-->>Server: webhook checkout.session.completed
+    Server->>Stripe: Read the session and its payment
+    Note over Server: Order marked paid, charge ID saved for the transfers
+    App->>Server: Poll the order, show tracking
+```
+
+- The server sends each dish and the delivery fee as a line item, so the amount is never set by the client.
+- Wallets appear only in the Express Checkout Element. Stripe leaves them out of the Payment Element so each method shows once.
+- A card payment finishes on the same screen (`redirect: 'if_required'`). PayPay leaves for PayPay's page and returns to the order's tracking screen.
+- The fields take their language from the Stripe.js instance. When the customer switches JA / EN on the checkout screen, the form is mounted again from a new instance, on the same Checkout Session.
+- A Checkout Session needs the buyer's email. The demo has one consumer, so the server sends a fixed test address ([server/menu.js](server/menu.js)).
+- A native iOS or Android app would use Stripe's mobile SDK instead. The closest match to this screen there is the embedded Payment Element, which also sits inside the app's own checkout screen.
 
 ## Setup
 
@@ -120,18 +161,17 @@ Anyone with the URL can use the demo. Stop ngrok (Ctrl+C) when you are not using
 
 `/webhook` ([server/index.js](server/index.js)) verifies the signature, then updates orders and FoodNow+ status. Every event received is listed in Ops.
 
-| Event                                                                   | What the app does                       |
-| ----------------------------------------------------------------------- | --------------------------------------- |
-| `payment_intent.succeeded`                                              | Marks the order as paid                 |
-| `payment_intent.payment_failed`                                         | Records the failure reason on the order |
-| `charge.refunded`                                                       | Marks the order as refunded             |
-| `customer.subscription.created` / `updated` / `deleted`, `invoice.paid` | Updates FoodNow+ membership status      |
+| Event                                                                   | What the app does                  |
+| ----------------------------------------------------------------------- | ---------------------------------- |
+| `checkout.session.completed` / `async_payment_succeeded`                | Marks the order as paid            |
+| `charge.refunded`                                                       | Marks the order as refunded        |
+| `customer.subscription.created` / `updated` / `deleted`, `invoice.paid` | Updates FoodNow+ membership status |
 
 In case a webhook doesn't arrive, the app also reads the payment status from the API when a screen opens.
 
 To use a Dashboard webhook endpoint instead of the Stripe CLI (while serving over ngrok):
 
-1. In the Dashboard under Developers → Webhooks, add `https://<your-domain>.ngrok-free.dev/webhook` and select the events in the table above plus `transfer.created`. To receive `account.updated` for the restaurant and the courier, also add an endpoint for connected accounts.
+1. In the Dashboard under Developers → Webhooks, add `https://<your-domain>.ngrok-free.dev/webhook` and select the events in the table above plus `payment_intent.succeeded` and `transfer.created`. To receive `account.updated` for the restaurant and the courier, also add an endpoint for connected accounts.
 2. Put the signing secret it shows (`whsec_…`) in `STRIPE_WEBHOOK_SECRET` in `.env`.
 3. Start with `npm start`, not `npm run demo`. `npm run demo` overwrites the secret with the Stripe CLI's.
 

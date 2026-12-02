@@ -2,16 +2,17 @@
 // Starts the Stripe CLI webhook forwarder, takes its signing secret, then starts
 // the server in this process. Ctrl+C stops both.
 // Without the Stripe CLI the server still runs; payments are then confirmed by
-// reading the PaymentIntent instead of by webhook.
+// reading the Checkout Session instead of by webhook.
 import { spawn, spawnSync } from 'node:child_process';
 
 const PORT = process.env.PORT || 4242;
 const KEY = process.env.STRIPE_SECRET_KEY;
 
 // Events the server handles or shows in the ops console's webhook log.
-export const EVENTS = [
+const EVENTS = [
+  'checkout.session.completed',
+  'checkout.session.async_payment_succeeded',
   'payment_intent.succeeded',
-  'payment_intent.payment_failed',
   'charge.refunded',
   'transfer.created',
   'account.updated',

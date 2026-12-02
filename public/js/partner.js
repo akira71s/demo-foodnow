@@ -18,10 +18,12 @@ const params = new URLSearchParams(location.search);
 const role = params.get('role') === 'courier' ? 'courier' : 'restaurant';
 const embedded = window.self !== window.top;
 const root = document.getElementById('root');
+// Names and addresses live on the server, next to the menu.
+const { restaurant, customer } = await api('/api/menu');
 
 const COPY = {
   restaurant: {
-    title: { ja: '麺処 さくら', en: 'Menya Sakura' },
+    title: { ja: restaurant.name, en: restaurant.nameEn },
     app: 'Restaurant',
     balanceLabel: { ja: 'FoodNowからの売上', en: 'Sales from FoodNow' },
     itemLabel: { ja: '売上', en: 'sales' },
@@ -283,8 +285,8 @@ function jobCard(o) {
   return `<div class="card job">
     <div class="row"><span class="job-k">${picked ? t('配達中', 'On the way') : t('新しい配達', 'New delivery')}</span><span class="job-earn">+${yen(o.split.courier)}</span></div>
     <div class="job-route">
-      <div class="stop"><span class="pin-dot">🏮</span><div><b>${t('麺処 さくら', 'Menya Sakura')}</b><div class="muted">${t('渋谷 · 受け取り', 'Shibuya · pick up')}</div></div></div>
-      <div class="stop"><span class="pin-dot">🏠</span><div><b>${t('渋谷区神宮前 3-1', 'Jingumae 3-1, Shibuya')}</b><div class="muted">${t('お届け先', 'Drop off')}</div></div></div>
+      <div class="stop"><span class="pin-dot">🏮</span><div><b>${esc(t(restaurant.name, restaurant.nameEn))}</b><div class="muted">${esc(t(`${restaurant.area} · 受け取り`, `${restaurant.areaEn} · pick up`))}</div></div></div>
+      <div class="stop"><span class="pin-dot">🏠</span><div><b>${esc(t(customer.address, customer.addressEn))}</b><div class="muted">${t('お届け先', 'Drop off')}</div></div></div>
     </div>
     <div class="muted" style="font-size:12px;margin:10px 0 12px">${esc(o.id)} · ${t(`${items}点`, `${items} items`)}</div>
     <button class="btn block ${picked ? 'orange' : ''}" id="jobAction" data-id="${esc(o.id)}" data-action="${picked ? 'deliver' : 'pickup'}">

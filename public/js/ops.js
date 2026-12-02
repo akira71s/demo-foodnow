@@ -5,6 +5,7 @@ import {
   toast,
   esc,
   fmtTime,
+  fmtDay,
   status,
   announce,
   onAnnounce,
@@ -116,6 +117,7 @@ async function renderDetail() {
   const st = status(o.status);
   const sent = Object.fromEntries((o.links.transfers || []).map((x) => [x.role, x]));
   const pct = (n) => `${((n / o.total) * 100).toFixed(1)}%`;
+  const rate = `${Math.round(last.cfg.commissionRate * 100)}%`;
   const isPaid = ['paid', 'picked_up', 'delivered', 'refunded'].includes(o.status);
   const pay = isPaid ? paymentCache[o.id] : null;
 
@@ -138,7 +140,7 @@ async function renderDetail() {
     </div>
     <div class="bar"><span style="width:${pct(s.restaurant)}"></span><span style="width:${pct(s.courier)}"></span><span style="width:${pct(s.platform)}"></span></div>
     <div class="legend">
-      <span><i style="background:var(--navy)"></i>${t(`レストラン(料理代 ${yen(o.subtotal)} − 手数料25%)`, `Restaurant (food ${yen(o.subtotal)} − 25% commission)`)}</span>
+      <span><i style="background:var(--navy)"></i>${t(`レストラン(料理代 ${yen(o.subtotal)} − 手数料${rate})`, `Restaurant (food ${yen(o.subtotal)} − ${rate} commission)`)}</span>
       <span><i style="background:var(--amber)"></i>${o.plus ? t('配達員(FoodNow が負担 · FoodNow+)', 'Courier (funded by FoodNow · FoodNow+)') : t('配達員(配送料)', 'Courier (delivery fee)')}</span>
       <span><i style="background:var(--orange)"></i>FoodNow</span>
     </div>
@@ -229,13 +231,7 @@ function renderPlus(p) {
       : p.status === 'canceled'
         ? t('解約済み', 'Canceled')
         : t('未加入', 'Not a member');
-  const renews =
-    p.active && p.renewsAt
-      ? new Date(p.renewsAt * 1000).toLocaleDateString(t('ja-JP', 'en-US'), {
-          month: 'short',
-          day: 'numeric',
-        })
-      : null;
+  const renews = p.active && p.renewsAt ? fmtDay(p.renewsAt) : null;
   byId('plus').innerHTML = `
     <div class="acct"><span><b>${t('デモの消費者', 'Demo customer')}</b><br><span class="muted" style="font-size:12px">${t(`月額 ${yen(p.price)} · ${yen(p.minSubtotal)} 以上で配送料 ¥0`, `${yen(p.price)}/month · ¥0 delivery over ${yen(p.minSubtotal)}`)}</span></span><span class="badge ${badge}">${label}</span></div>
     ${renews ? `<div class="acct"><span class="muted" style="font-size:12px">${t('次回の請求', 'Next invoice')}</span><b>${renews} · ${yen(p.price)}</b></div>` : ''}
@@ -262,10 +258,10 @@ function renderAccounts(accounts) {
     .map(
       (
         r,
-      ) => `<div class="acct"><span><b>${t(ROLE_LABEL[r])}</b><br><span class="mono muted">${esc(accounts[r] || t('未登録', 'Not set up'))}</span></span>
+      ) => `<div class="acct"><span><b>${t(ROLE_LABEL[r])}</b><br><span class="mono muted">${esc(accounts[r]?.id || t('未登録', 'Not set up'))}</span></span>
         ${
           accounts[r]
-            ? `<a class="btn ghost sm" href="https://dashboard.stripe.com/test/connect/accounts/${esc(accounts[r])}" target="_blank" rel="noopener">${t('開く', 'Open')} ↗</a>`
+            ? `<a class="btn ghost sm" href="${esc(accounts[r].url)}" target="_blank" rel="noopener">${t('開く', 'Open')} ↗</a>`
             : `<a class="btn violet sm" href="/partner?role=${r}" target="_blank">${t('登録へ', 'Sign up')}</a>`
         }</div>`,
     )

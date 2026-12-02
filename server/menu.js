@@ -10,6 +10,13 @@ export const RESTAURANT = {
   rating: 4.7,
 };
 
+// The demo's one consumer.
+export const CUSTOMER = {
+  address: '渋谷区神宮前 3-1',
+  addressEn: 'Jingumae 3-1, Shibuya',
+  email: 'customer@example.com', // Checkout Sessions need the buyer's email
+};
+
 export const MENU = [
   {
     id: 'ramen',

@@ -82,6 +82,9 @@ export const fmtDate = (unix) =>
     day: 'numeric',
     weekday: 'short',
   });
+/** Month and day only: "Dec 30" / "12月30日". */
+export const fmtDay = (unix) =>
+  new Date(unix * 1000).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
 export const fmtTime = (ms) =>
   new Date(ms).toLocaleTimeString(locale(), {
     hour: '2-digit',

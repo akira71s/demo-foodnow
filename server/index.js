@@ -1,6 +1,7 @@
 // FoodNow × Stripe demo server.
 // Money flow: "separate charges and transfers" on Stripe Connect.
-//   1. The consumer pays FoodNow the full ¥2,300 (one PaymentIntent).
+//   1. The consumer pays FoodNow the full ¥2,300 (one Checkout Session, shown
+//      in the app with the Payment Element).
 //   2. When the order is delivered, FoodNow sends two transfers:
 //      restaurant ¥1,500 and courier ¥300. ¥500 stays with FoodNow.
 //   Transfers happen only after delivery, so a cancellation before then is just a refund.
@@ -8,7 +9,16 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import express from 'express';
 import Stripe from 'stripe';
-import { MENU, RESTAURANT, DEFAULT_CART, DELIVERY_FEE, PLUS, priceCart } from './menu.js';
+import {
+  MENU,
+  RESTAURANT,
+  CUSTOMER,
+  DEFAULT_CART,
+  DELIVERY_FEE,
+  COMMISSION_RATE,
+  PLUS,
+  priceCart,
+} from './menu.js';
 import { store } from './store.js';
 
 const {
@@ -46,7 +56,6 @@ const ROLES = {
     business_profile: {
       mcc: '5812', // eating places & restaurants
       name: RESTAURANT.nameEn,
-      product_description: 'Restaurant selling meals through the FoodNow marketplace',
     },
   },
   courier: {
@@ -55,7 +64,6 @@ const ROLES = {
     business_type: 'individual',
     business_profile: {
       mcc: '4215', // courier services
-      product_description: 'Independent delivery courier for FoodNow',
     },
   },
 };
@@ -89,16 +97,12 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
 
   try {
     switch (event.type) {
-      case 'payment_intent.succeeded':
-        markPaid(obj.metadata?.order_id, obj, 'webhook');
+      // Cards and PayPay complete with payment_status "paid". Methods that
+      // settle later send async_payment_succeeded instead.
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded':
+        await syncPayment(store.getOrder(orderId || ''), 'webhook');
         break;
-      case 'payment_intent.payment_failed': {
-        const o = store.getOrder(obj.metadata?.order_id);
-        if (o && o.status === 'awaiting_payment') {
-          store.updateOrder(o.id, { lastPaymentError: obj.last_payment_error?.message });
-        }
-        break;
-      }
       case 'charge.refunded': {
         const o = store.getOrder(obj.metadata?.order_id || '');
         if (o) store.updateOrder(o.id, { status: 'refunded' });
@@ -127,42 +131,79 @@ app.use(express.json());
 app.use(express.static(path.resolve('public'), { extensions: ['html'] }));
 
 // ---------- Helpers ----------
-function markPaid(orderId, pi, via) {
-  const o = orderId && store.getOrder(orderId);
-  if (!o || o.status !== 'awaiting_payment') return o;
-  return store.updateOrder(o.id, {
-    status: 'paid',
-    paidAt: Date.now(),
-    paidVia: via,
-    chargeId: typeof pi.latest_charge === 'string' ? pi.latest_charge : pi.latest_charge?.id,
-    paymentMethodType:
-      pi.payment_method_types?.length === 1 ? pi.payment_method_types[0] : undefined,
+/** The Checkout Session that collects an order's payment. */
+function createSession(order, { locale, origin }) {
+  const en = locale === 'en';
+  const line = (name, unit_amount, quantity = 1) => ({
+    quantity,
+    price_data: { currency: 'jpy', unit_amount, product_data: { name } },
+  });
+  return stripe.checkout.sessions.create({
+    ui_mode: 'elements', // our own page, with the Payment Element
+    mode: 'payment',
+    // Which methods show (cards, wallets, Link, PayPay…) is set per market in
+    // the Dashboard: Settings → Payment methods.
+    line_items: [
+      ...order.lines.map((l) => line(en ? l.nameEn : l.name, l.unit, l.qty)),
+      ...(order.deliveryFee ? [line(en ? 'Delivery fee' : '配送料', order.deliveryFee)] : []),
+    ],
+    locale: en ? 'en' : 'ja',
+    customer_email: CUSTOMER.email,
+    // Redirect methods (PayPay) come back here.
+    return_url: `${origin || PUBLIC_URL}/app?order=${order.id}`,
+    payment_intent_data: {
+      transfer_group: order.id, // ties the charge to the transfers made at delivery
+      description: `FoodNow order ${order.id} · ${RESTAURANT.nameEn}`,
+      metadata: {
+        order_id: order.id,
+        restaurant: RESTAURANT.nameEn,
+        foodnow_plus: String(order.plus),
+      },
+    },
+    metadata: { order_id: order.id },
   });
 }
 
-const wrap = (fn) => (req, res) =>
-  Promise.resolve(fn(req, res)).catch((err) => {
-    console.error(err);
-    res.status(err.statusCode || 500).json({ error: err.message, code: err.code });
+/**
+ * Read the order's Checkout Session and mark the order paid once it is.
+ * Called from the webhook, and from the API when no webhook is forwarded.
+ */
+async function syncPayment(o, via) {
+  if (!o || o.status !== 'awaiting_payment' || !o.checkoutSessionId) return o;
+  const session = await stripe.checkout.sessions.retrieve(o.checkoutSessionId, {
+    expand: ['payment_intent'],
   });
+  const pi = session.payment_intent;
+  if (session.payment_status === 'paid') {
+    return store.updateOrder(o.id, {
+      status: 'paid',
+      paidAt: Date.now(),
+      paidVia: via,
+      paymentIntentId: pi.id, // for the refund
+      chargeId: pi.latest_charge, // funds the transfers
+    });
+  }
+  // A redirect method (PayPay) that was declined or timed out comes back here.
+  if (pi?.last_payment_error) return { ...o, paymentFailed: true };
+  return o;
+}
+
+// Routes with :id or :role get the order or the role checked here, once.
+app.param('id', (req, res, next, id) => {
+  req.order = store.getOrder(id);
+  if (!req.order) return res.status(404).json({ error: 'not found' });
+  next();
+});
+app.param('role', (req, res, next, role) => {
+  if (!ROLES[role]) return res.status(404).json({ error: 'unknown role' });
+  next();
+});
 
 const dash = (p) => `https://dashboard.stripe.com/test/${p}`;
 
 async function enrichOrder(o) {
   if (!o) return o;
-  // Fallback when no webhook is forwarded: read the PaymentIntent directly.
-  if (o.status === 'awaiting_payment' && o.paymentIntentId) {
-    const pi = await stripe.paymentIntents.retrieve(o.paymentIntentId);
-    if (pi.status === 'succeeded') o = markPaid(o.id, pi, 'api');
-    // A redirect method (PayPay) that was declined or timed out comes back here.
-    else if (pi.status === 'requires_payment_method' && pi.last_payment_error) {
-      o = {
-        ...o,
-        paymentFailed: true,
-        paymentMethodTried: pi.last_payment_error.payment_method?.type || null,
-      };
-    }
-  }
+  o = await syncPayment(o, 'api');
   const links = {
     payment: o.paymentIntentId && dash(`payments/${o.paymentIntentId}`),
     transfers: (o.transfers || []).map((t) => ({ ...t, url: dash(`connect/transfers/${t.id}`) })),
@@ -175,16 +216,21 @@ app.get('/api/config', (req, res) => {
   res.json({
     publishableKey: STRIPE_PUBLISHABLE_KEY,
     webhook: Boolean(STRIPE_WEBHOOK_SECRET),
-    accounts: {
-      restaurant: store.getAccount('restaurant') || null,
-      courier: store.getAccount('courier') || null,
-    },
+    commissionRate: COMMISSION_RATE,
+    // Connected account per role: { id, url of its Dashboard page }, or null.
+    accounts: Object.fromEntries(
+      Object.keys(ROLES).map((role) => {
+        const id = store.getAccount(role);
+        return [role, id ? { id, url: dash(`connect/accounts/${id}`) } : null];
+      }),
+    ),
   });
 });
 
 app.get('/api/menu', (req, res) => {
   res.json({
     restaurant: RESTAURANT,
+    customer: CUSTOMER,
     menu: MENU,
     defaultCart: DEFAULT_CART,
     quote: priceCart(DEFAULT_CART, { plus: plusActive() }),
@@ -243,237 +289,183 @@ const plusView = () => {
   };
 };
 
-app.get(
-  '/api/plus',
-  wrap(async (req, res) => {
-    // Fallback when no webhook is forwarded: read the subscription directly.
-    if (store.getPlus().subscriptionId && !plusActive()) await refreshPlus();
-    res.json(plusView());
-  }),
-);
+app.get('/api/plus', async (req, res) => {
+  // Fallback when no webhook is forwarded: read the subscription directly.
+  if (store.getPlus().subscriptionId && !plusActive()) await refreshPlus();
+  res.json(plusView());
+});
 
-app.post(
-  '/api/plus/subscribe',
-  wrap(async (req, res) => {
-    await refreshPlus();
-    if (plusActive())
-      return res
-        .status(409)
-        .json({ error: 'すでに FoodNow+ の会員です', errorEn: 'Already a FoodNow+ member' });
+app.post('/api/plus/subscribe', async (req, res) => {
+  await refreshPlus();
+  if (plusActive())
+    return res
+      .status(409)
+      .json({ error: 'すでに FoodNow+ の会員です', errorEn: 'Already a FoodNow+ member' });
 
-    // Reopening the screen reuses the unpaid subscription instead of making another.
-    const pending = store.getPlus();
-    if (pending.subscriptionId && pending.status === 'incomplete') {
-      const sub = await stripe.subscriptions.retrieve(pending.subscriptionId, {
-        expand: ['latest_invoice.confirmation_secret'],
-      });
-      const secret = sub.latest_invoice?.confirmation_secret?.client_secret;
-      if (secret) return res.json({ clientSecret: secret, subscriptionId: sub.id });
-    }
-
-    let { customerId } = store.getPlus();
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        name: 'FoodNow demo customer',
-        metadata: { platform: 'foodnow-demo' },
-      });
-      customerId = customer.id;
-      store.setPlus({ customerId });
-    }
-    // The first invoice is paid in the app with the Payment Element; the card is
-    // saved on the subscription for the monthly renewals.
-    const sub = await stripe.subscriptions.create({
-      customer: customerId,
-      items: [{ price: await plusPrice() }],
-      payment_behavior: 'default_incomplete',
-      payment_settings: { save_default_payment_method: 'on_subscription' },
+  // Reopening the screen reuses the unpaid subscription instead of making another.
+  const pending = store.getPlus();
+  if (pending.subscriptionId && pending.status === 'incomplete') {
+    const sub = await stripe.subscriptions.retrieve(pending.subscriptionId, {
       expand: ['latest_invoice.confirmation_secret'],
-      metadata: { product: 'foodnow_plus' },
     });
-    store.setPlus({ subscriptionId: sub.id, status: sub.status, via: null });
-    res.json({
-      clientSecret: sub.latest_invoice.confirmation_secret.client_secret,
-      subscriptionId: sub.id,
+    const secret = sub.latest_invoice?.confirmation_secret?.client_secret;
+    if (secret) return res.json({ clientSecret: secret, subscriptionId: sub.id });
+  }
+
+  let { customerId } = store.getPlus();
+  if (!customerId) {
+    const customer = await stripe.customers.create({
+      name: 'FoodNow demo customer',
+      metadata: { platform: 'foodnow-demo' },
     });
-  }),
-);
+    customerId = customer.id;
+    store.setPlus({ customerId });
+  }
+  // The first invoice is paid in the app with the Payment Element; the card is
+  // saved on the subscription for the monthly renewals.
+  const sub = await stripe.subscriptions.create({
+    customer: customerId,
+    items: [{ price: await plusPrice() }],
+    payment_behavior: 'default_incomplete',
+    payment_settings: { save_default_payment_method: 'on_subscription' },
+    expand: ['latest_invoice.confirmation_secret'],
+    metadata: { product: 'foodnow_plus' },
+  });
+  store.setPlus({ subscriptionId: sub.id, status: sub.status, via: null });
+  res.json({
+    clientSecret: sub.latest_invoice.confirmation_secret.client_secret,
+    subscriptionId: sub.id,
+  });
+});
 
 // Ends the membership now, so the demo can be run again.
-app.post(
-  '/api/plus/cancel',
-  wrap(async (req, res) => {
-    const { subscriptionId } = store.getPlus();
-    if (subscriptionId) {
-      await stripe.subscriptions.cancel(subscriptionId).catch(() => {});
-      store.setPlus({ status: 'canceled', via: 'api' });
-    }
-    res.json(plusView());
-  }),
-);
+app.post('/api/plus/cancel', async (req, res) => {
+  const { subscriptionId } = store.getPlus();
+  if (subscriptionId) {
+    await stripe.subscriptions.cancel(subscriptionId).catch(() => {});
+    store.setPlus({ status: 'canceled', via: 'api' });
+  }
+  res.json(plusView());
+});
 
 // ---------- Orders ----------
-app.post(
-  '/api/orders',
-  wrap(async (req, res) => {
-    const quote = priceCart(req.body?.cart, { plus: plusActive() });
-    if (quote.lines.length === 0)
-      return res.status(400).json({ error: 'カートが空です', errorEn: 'Your cart is empty' });
+app.post('/api/orders', async (req, res) => {
+  const quote = priceCart(req.body?.cart, { plus: plusActive() });
+  if (quote.lines.length === 0)
+    return res.status(400).json({ error: 'カートが空です', errorEn: 'Your cart is empty' });
 
-    const id = `FN-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-    const pi = await stripe.paymentIntents.create(
-      {
-        amount: quote.total,
-        currency: 'jpy',
-        // Which methods show (cards, wallets, Link, PayPay…) is set per market in
-        // the Dashboard: Settings → Payment methods.
-        automatic_payment_methods: { enabled: true },
-        transfer_group: id, // ties the charge to the transfers made at delivery
-        description: `FoodNow order ${id} · ${RESTAURANT.nameEn}`,
-        metadata: { order_id: id, restaurant: RESTAURANT.nameEn, foodnow_plus: String(quote.plus) },
-      },
-      { idempotencyKey: `pi-${id}` },
-    );
+  const id = `FN-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const order = { id, createdAt: Date.now(), status: 'awaiting_payment', ...quote, transfers: [] };
+  const session = await createSession(order, {
+    locale: req.body?.locale, // names the line items in the page's language
+    origin: req.get('origin'), // so the return URL also works over a tunnel
+  });
+  store.putOrder({ ...order, checkoutSessionId: session.id });
+  res.json({ orderId: id, clientSecret: session.client_secret, quote });
+});
 
-    store.putOrder({
-      id,
-      createdAt: Date.now(),
-      status: 'awaiting_payment',
-      ...quote,
-      paymentIntentId: pi.id,
-      transfers: [],
-    });
-    res.json({ orderId: id, clientSecret: pi.client_secret, quote });
-  }),
+app.get('/api/orders', async (req, res) =>
+  res.json(await Promise.all(store.listOrders().slice(0, 20).map(enrichOrder))),
 );
 
-app.get(
-  '/api/orders',
-  wrap(async (req, res) =>
-    res.json(await Promise.all(store.listOrders().slice(0, 20).map(enrichOrder))),
-  ),
-);
-
-app.get(
-  '/api/orders/:id',
-  wrap(async (req, res) => {
-    const o = await enrichOrder(store.getOrder(req.params.id));
-    if (!o) return res.status(404).json({ error: 'not found' });
-    res.json(o);
-  }),
-);
+app.get('/api/orders/:id', async (req, res) => {
+  res.json(await enrichOrder(req.order));
+});
 
 // Payment details for the ops console: method, Radar outcome, Stripe fee.
-app.get(
-  '/api/orders/:id/payment',
-  wrap(async (req, res) => {
-    const o = store.getOrder(req.params.id);
-    if (!o) return res.status(404).json({ error: 'not found' });
-    const pi = await stripe.paymentIntents.retrieve(o.paymentIntentId, {
-      expand: ['latest_charge.balance_transaction'],
-    });
-    const ch = pi.latest_charge;
-    const bt = ch?.balance_transaction;
-    res.json({
-      status: pi.status,
-      amount: pi.amount,
-      method: ch?.payment_method_details?.type,
-      wallet: ch?.payment_method_details?.card?.wallet?.type,
-      brand: ch?.payment_method_details?.card?.brand,
-      last4: ch?.payment_method_details?.card?.last4,
-      radar: ch?.outcome && {
-        riskLevel: ch.outcome.risk_level,
-        riskScore: ch.outcome.risk_score,
-        sellerMessage: ch.outcome.seller_message,
-      },
-      stripeFee: bt?.fee ?? null,
-      net: bt?.net ?? null,
-    });
-  }),
-);
+app.get('/api/orders/:id/payment', async (req, res) => {
+  const o = req.order;
+  const pi = await stripe.paymentIntents.retrieve(o.paymentIntentId, {
+    expand: ['latest_charge.balance_transaction'],
+  });
+  const ch = pi.latest_charge;
+  const bt = ch?.balance_transaction;
+  res.json({
+    status: pi.status,
+    amount: pi.amount,
+    method: ch?.payment_method_details?.type,
+    wallet: ch?.payment_method_details?.card?.wallet?.type,
+    brand: ch?.payment_method_details?.card?.brand,
+    last4: ch?.payment_method_details?.card?.last4,
+    radar: ch?.outcome && {
+      riskLevel: ch.outcome.risk_level,
+      riskScore: ch.outcome.risk_score,
+    },
+    stripeFee: bt?.fee ?? null,
+  });
+});
 
-app.post(
-  '/api/orders/:id/pickup',
-  wrap(async (req, res) => {
-    const o = store.getOrder(req.params.id);
-    if (!o) return res.status(404).json({ error: 'not found' });
-    if (o.status !== 'paid') return res.status(409).json({ error: `status is ${o.status}` });
-    res.json(store.updateOrder(o.id, { status: 'picked_up', pickedUpAt: Date.now() }));
-  }),
-);
+app.post('/api/orders/:id/pickup', async (req, res) => {
+  const o = req.order;
+  if (o.status !== 'paid') return res.status(409).json({ error: `status is ${o.status}` });
+  res.json(store.updateOrder(o.id, { status: 'picked_up', pickedUpAt: Date.now() }));
+});
 
 // Delivered → two transfers. This is the "one button" in the demo.
-app.post(
-  '/api/orders/:id/deliver',
-  wrap(async (req, res) => {
-    let o = await enrichOrder(store.getOrder(req.params.id));
-    if (!o) return res.status(404).json({ error: 'not found' });
-    if (!['paid', 'picked_up', 'delivered'].includes(o.status)) {
-      return res.status(409).json({
-        error: `支払いが完了していません(${o.status})`,
-        errorEn: `Payment is not complete (${o.status})`,
-      });
-    }
-    const missing = ['restaurant', 'courier'].filter((r) => !store.getAccount(r));
-    if (missing.length) {
-      return res.status(409).json({
-        error: `接続アカウントが未登録です: ${missing.map((r) => ROLES[r].label).join('、')}`,
-        errorEn: `No connected account yet for: ${missing.map((r) => ROLES[r].labelEn).join(', ')}`,
-      });
-    }
-
-    const done = new Set((o.transfers || []).map((t) => t.role));
-    const transfers = [...(o.transfers || [])];
-    for (const role of ['restaurant', 'courier']) {
-      if (done.has(role)) continue;
-      const t = await stripe.transfers.create(
-        {
-          amount: o.split[role],
-          currency: 'jpy',
-          destination: store.getAccount(role),
-          transfer_group: o.id,
-          // Funds the transfer from this charge, so it works while the charge is still pending.
-          source_transaction: o.chargeId,
-          description: `${o.id} · ${ROLES[role].label}`,
-          metadata: { order_id: o.id, role },
-        },
-        { idempotencyKey: `tr-${o.id}-${role}` },
-      );
-      transfers.push({ role, id: t.id, amount: t.amount, destination: t.destination });
-      store.updateOrder(o.id, { transfers });
-    }
-    o = store.updateOrder(o.id, {
-      status: 'delivered',
-      deliveredAt: o.deliveredAt || Date.now(),
-      transfers,
+app.post('/api/orders/:id/deliver', async (req, res) => {
+  let o = await enrichOrder(req.order);
+  if (!['paid', 'picked_up', 'delivered'].includes(o.status)) {
+    return res.status(409).json({
+      error: `支払いが完了していません(${o.status})`,
+      errorEn: `Payment is not complete (${o.status})`,
     });
-    res.json(await enrichOrder(o));
-  }),
-);
+  }
+  const missing = ['restaurant', 'courier'].filter((r) => !store.getAccount(r));
+  if (missing.length) {
+    return res.status(409).json({
+      error: `接続アカウントが未登録です: ${missing.map((r) => ROLES[r].label).join('、')}`,
+      errorEn: `No connected account yet for: ${missing.map((r) => ROLES[r].labelEn).join(', ')}`,
+    });
+  }
+
+  const done = new Set((o.transfers || []).map((t) => t.role));
+  const transfers = [...(o.transfers || [])];
+  for (const role of ['restaurant', 'courier']) {
+    if (done.has(role)) continue;
+    const t = await stripe.transfers.create(
+      {
+        amount: o.split[role],
+        currency: 'jpy',
+        destination: store.getAccount(role),
+        transfer_group: o.id,
+        // Funds the transfer from this charge, so it works while the charge is still pending.
+        source_transaction: o.chargeId,
+        description: `${o.id} · ${ROLES[role].label}`,
+        metadata: { order_id: o.id, role },
+      },
+      { idempotencyKey: `tr-${o.id}-${role}` },
+    );
+    transfers.push({ role, id: t.id, amount: t.amount, destination: t.destination });
+    store.updateOrder(o.id, { transfers });
+  }
+  o = store.updateOrder(o.id, {
+    status: 'delivered',
+    deliveredAt: o.deliveredAt || Date.now(),
+    transfers,
+  });
+  res.json(await enrichOrder(o));
+});
 
 // Cancel before delivery = refund only; nothing was transferred yet.
-app.post(
-  '/api/orders/:id/cancel',
-  wrap(async (req, res) => {
-    const o = store.getOrder(req.params.id);
-    if (!o) return res.status(404).json({ error: 'not found' });
-    if (o.status === 'awaiting_payment') {
-      await stripe.paymentIntents.cancel(o.paymentIntentId).catch(() => {});
-      return res.json(store.updateOrder(o.id, { status: 'canceled' }));
-    }
-    if (!['paid', 'picked_up'].includes(o.status)) {
-      return res.status(409).json({
-        error: '配達完了後のキャンセルは、返金と送金の取り消しが必要です(このデモでは対象外)',
-        errorEn:
-          'After delivery, a cancellation needs a refund and transfer reversals (not covered in this demo)',
-      });
-    }
-    const r = await stripe.refunds.create(
-      { payment_intent: o.paymentIntentId, metadata: { order_id: o.id } },
-      { idempotencyKey: `re-${o.id}` },
-    );
-    res.json(store.updateOrder(o.id, { status: 'refunded', refundId: r.id }));
-  }),
-);
+app.post('/api/orders/:id/cancel', async (req, res) => {
+  const o = req.order;
+  if (o.status === 'awaiting_payment') {
+    await stripe.checkout.sessions.expire(o.checkoutSessionId).catch(() => {});
+    return res.json(store.updateOrder(o.id, { status: 'canceled' }));
+  }
+  if (!['paid', 'picked_up'].includes(o.status)) {
+    return res.status(409).json({
+      error: '配達完了後のキャンセルは、返金と送金の取り消しが必要です(このデモでは対象外)',
+      errorEn:
+        'After delivery, a cancellation needs a refund and transfer reversals (not covered in this demo)',
+    });
+  }
+  const r = await stripe.refunds.create(
+    { payment_intent: o.paymentIntentId, metadata: { order_id: o.id } },
+    { idempotencyKey: `re-${o.id}` },
+  );
+  res.json(store.updateOrder(o.id, { status: 'refunded', refundId: r.id }));
+});
 
 app.get('/api/events', (req, res) => res.json(store.events()));
 app.post('/api/reset', (req, res) => {
@@ -482,150 +474,117 @@ app.post('/api/reset', (req, res) => {
 });
 
 // ---------- Connect: restaurant & courier ----------
-function roleParam(req, res) {
-  const role = req.params.role;
-  if (!ROLES[role]) {
-    res.status(404).json({ error: 'unknown role' });
-    return null;
-  }
-  return role;
-}
-
-app.post(
-  '/api/connect/:role/onboard',
-  wrap(async (req, res) => {
-    const role = roleParam(req, res);
-    if (!role) return;
-    let accountId = store.getAccount(role);
-    if (!accountId) {
-      const cfg = ROLES[role];
-      // Accounts v2. New platforms use Stripe-managed risk: Stripe collects KYC,
-      // owns negative-balance losses and collects its fees from the account, and
-      // the account gets the Express dashboard. "recipient" lets it receive
-      // transfers into a Stripe balance; Stripe-owned losses also require "merchant".
-      const acct = await stripe.v2.core.accounts.create({
-        display_name: cfg.business_profile.name || `FoodNow ${cfg.label}`,
-        contact_email: `${role}@example.com`,
-        dashboard: 'express',
-        identity: { country: 'jp', entity_type: cfg.business_type },
-        configuration: {
-          merchant: {
-            mcc: cfg.business_profile.mcc,
-            capabilities: { card_payments: { requested: true } },
-          },
-          recipient: {
-            capabilities: { stripe_balance: { stripe_transfers: { requested: true } } },
-          },
+app.post('/api/connect/:role/onboard', async (req, res) => {
+  const { role } = req.params;
+  let accountId = store.getAccount(role);
+  if (!accountId) {
+    const cfg = ROLES[role];
+    // Accounts v2. New platforms use Stripe-managed risk: Stripe collects KYC,
+    // owns negative-balance losses and collects its fees from the account, and
+    // the account gets the Express dashboard. "recipient" lets it receive
+    // transfers into a Stripe balance; Stripe-owned losses also require "merchant".
+    const acct = await stripe.v2.core.accounts.create({
+      display_name: cfg.business_profile.name || `FoodNow ${cfg.label}`,
+      contact_email: `${role}@example.com`,
+      dashboard: 'express',
+      identity: { country: 'jp', entity_type: cfg.business_type },
+      configuration: {
+        merchant: {
+          mcc: cfg.business_profile.mcc,
+          capabilities: { card_payments: { requested: true } },
         },
-        defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
-        metadata: { role, platform: 'foodnow-demo' },
-      });
-      accountId = acct.id;
-      store.setAccount(role, accountId);
-    }
-    const link = await stripe.v2.core.accountLinks.create({
-      account: accountId,
-      use_case: {
-        type: 'account_onboarding',
-        account_onboarding: {
-          refresh_url: `${PUBLIC_URL}/partner?role=${role}&onboarding=refresh`,
-          return_url: `${PUBLIC_URL}/partner?role=${role}&onboarding=done`,
+        recipient: {
+          capabilities: { stripe_balance: { stripe_transfers: { requested: true } } },
         },
       },
+      defaults: { responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' } },
+      metadata: { role, platform: 'foodnow-demo' },
     });
-    res.json({ url: link.url, accountId });
-  }),
-);
-
-app.post(
-  '/api/connect/:role/dashboard',
-  wrap(async (req, res) => {
-    const role = roleParam(req, res);
-    if (!role) return;
-    const id = store.getAccount(role);
-    if (!id) return res.status(409).json({ error: '未登録です', errorEn: 'Not registered yet' });
-    const link = await stripe.accounts.createLoginLink(id);
-    res.json({ url: link.url });
-  }),
-);
-
-app.post('/api/connect/:role/forget', (req, res) => {
-  const role = roleParam(req, res);
-  if (!role) return;
-  store.setAccount(role, undefined);
-  res.json({ ok: true });
+    accountId = acct.id;
+    store.setAccount(role, accountId);
+  }
+  const link = await stripe.v2.core.accountLinks.create({
+    account: accountId,
+    use_case: {
+      type: 'account_onboarding',
+      account_onboarding: {
+        refresh_url: `${PUBLIC_URL}/partner?role=${role}&onboarding=refresh`,
+        return_url: `${PUBLIC_URL}/partner?role=${role}&onboarding=done`,
+      },
+    },
+  });
+  res.json({ url: link.url, accountId });
 });
 
-app.get(
-  '/api/connect/:role',
-  wrap(async (req, res) => {
-    const role = roleParam(req, res);
-    if (!role) return;
-    const id = store.getAccount(role);
-    if (!id) return res.json({ role, connected: false });
+app.post('/api/connect/:role/dashboard', async (req, res) => {
+  const { role } = req.params;
+  const id = store.getAccount(role);
+  if (!id) return res.status(409).json({ error: '未登録です', errorEn: 'Not registered yet' });
+  const link = await stripe.accounts.createLoginLink(id);
+  res.json({ url: link.url });
+});
 
-    const opts = { stripeAccount: id };
-    const [acct, v2, balance, payouts, transfers, txns] = await Promise.all([
-      stripe.accounts.retrieve(id),
-      stripe.v2.core.accounts
-        .retrieve(id, { include: ['configuration.recipient', 'requirements'] })
-        .catch(() => null), // accounts created with v1 (e.g. pinned in .env)
-      stripe.balance.retrieve({}, opts),
-      stripe.payouts.list({ limit: 5 }, opts),
-      stripe.transfers.list({ destination: id, limit: 10 }),
-      stripe.balanceTransactions.list({ limit: 50 }, opts),
-    ]);
+app.get('/api/connect/:role', async (req, res) => {
+  const { role } = req.params;
+  const id = store.getAccount(role);
+  if (!id) return res.json({ role, connected: false });
 
-    const jpy = (arr) =>
-      (arr || []).filter((b) => b.currency === 'jpy').reduce((s, b) => s + b.amount, 0);
-    const now = Math.floor(Date.now() / 1000);
-    const pendingDates = txns.data
-      .filter((t) => t.status === 'pending' && t.available_on > now)
-      .map((t) => t.available_on);
-    const upcomingPayout = payouts.data
-      .filter((p) => ['pending', 'in_transit'].includes(p.status))
-      .sort((a, b) => a.arrival_date - b.arrival_date)[0];
+  const opts = { stripeAccount: id };
+  const [acct, v2, balance, payouts, transfers, txns] = await Promise.all([
+    stripe.accounts.retrieve(id),
+    stripe.v2.core.accounts
+      .retrieve(id, { include: ['configuration.recipient'] })
+      .catch(() => null), // accounts created with v1 (e.g. pinned in .env)
+    stripe.balance.retrieve({}, opts),
+    stripe.payouts.list({ limit: 5 }, opts),
+    stripe.transfers.list({ destination: id, limit: 10 }),
+    stripe.balanceTransactions.list({ limit: 50 }, opts),
+  ]);
 
-    res.json({
-      role,
-      connected: true,
-      accountId: id,
-      dashboardUrl: dash(`connect/accounts/${id}`),
-      detailsSubmitted: acct.details_submitted,
-      chargesEnabled: acct.charges_enabled,
-      payoutsEnabled: acct.payouts_enabled,
-      transfersCapability:
-        v2?.configuration?.recipient?.capabilities?.stripe_balance?.stripe_transfers?.status ||
-        acct.capabilities?.transfers ||
-        'inactive',
-      currentlyDue: acct.requirements?.currently_due || [],
-      displayName:
-        acct.business_profile?.name || acct.individual?.last_name_kanji || acct.email || null,
-      schedule: acct.settings?.payouts?.schedule || null,
-      balance: { available: jpy(balance.available), pending: jpy(balance.pending) },
-      nextAvailableOn: pendingDates.length ? Math.min(...pendingDates) : null,
-      upcomingPayout: upcomingPayout
-        ? {
-            amount: upcomingPayout.amount,
-            arrivalDate: upcomingPayout.arrival_date,
-            status: upcomingPayout.status,
-          }
-        : null,
-      payouts: payouts.data.map((p) => ({
-        id: p.id,
-        amount: p.amount,
-        arrivalDate: p.arrival_date,
-        status: p.status,
-      })),
-      transfers: transfers.data.map((t) => ({
-        id: t.id,
-        amount: t.amount,
-        created: t.created,
-        orderId: t.metadata?.order_id || t.transfer_group,
-      })),
-    });
-  }),
-);
+  const jpy = (arr) =>
+    (arr || []).filter((b) => b.currency === 'jpy').reduce((s, b) => s + b.amount, 0);
+  const now = Math.floor(Date.now() / 1000);
+  const pendingDates = txns.data
+    .filter((t) => t.status === 'pending' && t.available_on > now)
+    .map((t) => t.available_on);
+  const upcomingPayout = payouts.data
+    .filter((p) => ['pending', 'in_transit'].includes(p.status))
+    .sort((a, b) => a.arrival_date - b.arrival_date)[0];
+
+  res.json({
+    role,
+    connected: true,
+    accountId: id,
+    detailsSubmitted: acct.details_submitted,
+    payoutsEnabled: acct.payouts_enabled,
+    transfersCapability:
+      v2?.configuration?.recipient?.capabilities?.stripe_balance?.stripe_transfers?.status ||
+      acct.capabilities?.transfers ||
+      'inactive',
+    schedule: acct.settings?.payouts?.schedule || null,
+    balance: { available: jpy(balance.available), pending: jpy(balance.pending) },
+    nextAvailableOn: pendingDates.length ? Math.min(...pendingDates) : null,
+    upcomingPayout: upcomingPayout
+      ? {
+          amount: upcomingPayout.amount,
+          arrivalDate: upcomingPayout.arrival_date,
+          status: upcomingPayout.status,
+        }
+      : null,
+    transfers: transfers.data.map((t) => ({
+      id: t.id,
+      amount: t.amount,
+      created: t.created,
+      orderId: t.metadata?.order_id || t.transfer_group,
+    })),
+  });
+});
+
+// Express 5 passes errors from async handlers here (a failed Stripe call, for example).
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(err.statusCode || 500).json({ error: err.message, code: err.code });
+});
 
 app.listen(PORT, () => {
   console.log(`FoodNow demo → ${PUBLIC_URL}`);

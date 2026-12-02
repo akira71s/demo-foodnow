@@ -4,6 +4,7 @@ import {
   yen,
   toast,
   esc,
+  fmtDay,
   announce,
   onAnnounce,
   status,
@@ -22,13 +23,13 @@ const state = {
   menu: null,
   cart: {},
   quote: null,
-  order: null,
   stripe: null,
   elements: null,
   timer: null,
   screen: null,
   plus: null,
   trackingId: null,
+  order: null, // { id, clientSecret } of the order on the checkout screen
   lastOrder: null,
 };
 
@@ -55,39 +56,163 @@ const feeLabel = (q) =>
     ? `<span><span ${bi(L.deliveryFee.ja, L.deliveryFee.en)}></span> <span class="plus-tag">FoodNow+</span></span>`
     : `<span ${bi(L.deliveryFee.ja, L.deliveryFee.en)}></span>`;
 
-/** Stripe Elements with the app's look, for an order or for the FoodNow+ sign-up. */
-function makeElements(clientSecret) {
-  return state.stripe.elements({
+// The app's look for Stripe's payment fields.
+const ELEMENTS_STYLE = {
+  fonts: [
+    {
+      cssSrc: 'https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap',
+    },
+  ],
+  appearance: {
+    theme: 'stripe',
+    variables: {
+      colorPrimary: '#16213a',
+      colorText: '#16213a',
+      colorDanger: '#c2352b',
+      fontFamily: '"Noto Sans JP", system-ui, sans-serif',
+      borderRadius: '12px',
+      spacingUnit: '4px',
+    },
+    rules: {
+      '.Input': { boxShadow: 'none', borderColor: '#e6e3da' },
+      '.Tab': { borderColor: '#e6e3da' },
+    },
+  },
+};
+
+// A payment source gives mountPaymentForm() the same three things whichever
+// Stripe API is behind it: express(options) and payment(options) create the
+// elements, confirm(walletEvent) pays and resolves to an error or nothing.
+
+/** An order: a Checkout Session. The fields use the language Stripe.js was loaded with. */
+async function orderPayment(clientSecret) {
+  const checkout = state.stripe.initCheckoutElementsSdk({
     clientSecret,
-    locale: lang,
-    fonts: [
-      {
-        cssSrc:
-          'https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap',
-      },
-    ],
-    appearance: {
-      theme: 'stripe',
-      variables: {
-        colorPrimary: '#16213a',
-        colorText: '#16213a',
-        colorDanger: '#c2352b',
-        fontFamily: '"Noto Sans JP", system-ui, sans-serif',
-        borderRadius: '12px',
-        spacingUnit: '4px',
-      },
-      rules: {
-        '.Input': { boxShadow: 'none', borderColor: '#e6e3da' },
-        '.Tab': { borderColor: '#e6e3da' },
-      },
+    elementsOptions: ELEMENTS_STYLE,
+  });
+  const loaded = await checkout.loadActions();
+  if (loaded.type === 'error') throw new Error(loaded.error.message);
+  state.elements = null;
+  return {
+    express: (options) => checkout.createExpressCheckoutElement(options),
+    payment: (options) => checkout.createPaymentElement(options),
+    async confirm(walletEvent) {
+      const result = await loaded.actions.confirm({
+        redirect: 'if_required', // cards finish on this page; PayPay leaves and comes back
+        ...(walletEvent && { expressCheckoutConfirmEvent: walletEvent }),
+      });
+      return result.type === 'error' ? result.error : null;
+    },
+  };
+}
+
+/** The FoodNow+ sign-up: the first invoice of a subscription. */
+function subscriptionPayment(clientSecret, returnUrl) {
+  const elements = state.stripe.elements({ clientSecret, locale: lang, ...ELEMENTS_STYLE });
+  state.elements = elements;
+  return {
+    express: (options) => elements.create('expressCheckout', options),
+    payment: (options) => elements.create('payment', options),
+    async confirm() {
+      const { error: invalid } = await elements.submit(); // checks the fields
+      if (invalid) return invalid;
+      const { error } = await state.stripe.confirmPayment({
+        elements,
+        clientSecret,
+        confirmParams: { return_url: returnUrl },
+        redirect: 'if_required',
+      });
+      return error;
+    },
+  };
+}
+
+// ---------- Payment form, shared by checkout and the FoodNow+ sign-up ----------
+/** The card that holds the wallet buttons and the Payment Element. */
+const paymentCard = () => `
+      <div class="card" id="paycard" style="display:flex;flex-direction:column;gap:14px">
+        <div id="express"></div>
+        <div class="divider" id="or" ${bi('または別の方法で支払う', 'Or pay another way')}></div>
+        <div id="payment"><div class="row muted" style="justify-content:center;padding:24px"><span class="spinner"></span></div></div>
+        <div class="test-hint"><span ${bi('テスト環境 · カード 4242 4242 4242 4242', 'Test mode · card 4242 4242 4242 4242')}></span><button id="copy" ${bi('コピー', 'Copy')}></button></div>
+        <div class="err" id="err"></div>
+      </div>`;
+
+function wireCopyButton() {
+  root.querySelector('#copy').onclick = () => {
+    navigator.clipboard?.writeText('4242424242424242');
+    toast(t('テストカード番号をコピーしました', 'Test card number copied'));
+  };
+}
+
+function showError(msg) {
+  const el = root.querySelector('#err');
+  if (el) el.textContent = msg || '';
+}
+
+/**
+ * Mount the wallet buttons and the Payment Element into paymentCard(), and make
+ * `button` pay. Calls onPaid() once the payment went through.
+ * `source` is orderPayment() or subscriptionPayment(); walletButton is the
+ * wording on the Apple Pay / Google Pay buttons.
+ */
+function mountPaymentForm({ source, button, label, walletButton, onPaid }) {
+  // Pay while the button shows a spinner. On an error the button gets its
+  // label back and the message is shown.
+  const pay = async (walletEvent) => {
+    button.disabled = true;
+    button.innerHTML = `<span class="spinner"></span> ${t('処理中…', 'Processing…')}`;
+    showError('');
+    const error = await source.confirm(walletEvent);
+    if (!error) return onPaid();
+    button.disabled = false;
+    button.textContent = label();
+    showError(error.message);
+  };
+
+  // Apple Pay / Google Pay buttons. Wallets shown here are left out of the
+  // Payment Element below by Stripe, so each one appears once.
+  const express = source.express({
+    buttonHeight: 54, // same as the pay button below (Google Pay brand guidelines)
+    buttonType: { applePay: walletButton, googlePay: walletButton },
+    paymentMethods: {
+      applePay: 'always',
+      googlePay: 'always',
+      link: 'never',
+      paypal: 'never',
+      amazonPay: 'never',
+      klarna: 'never',
     },
   });
+  express.on('ready', ({ availablePaymentMethods }) => {
+    if (availablePaymentMethods) return;
+    // No wallet on this device: hide the row and turn the divider into a heading.
+    root.querySelector('#express')?.classList.add('hidden');
+    const or = root.querySelector('#or');
+    if (or) {
+      or.dataset.ja = 'お支払い情報';
+      or.dataset.en = 'Payment details';
+      applyLang(or.parentElement);
+    }
+  });
+  express.on('confirm', pay);
+  express.mount('#express');
+
+  // Cards and any other method enabled in the Dashboard for JPY (PayPay…).
+  // Tabs keep every method visible at the top of a phone screen.
+  const payment = source.payment({ layout: { type: 'tabs', defaultCollapsed: false } });
+  payment.on('ready', () => (button.disabled = false));
+  payment.mount('#payment');
+
+  button.onclick = () => pay();
 }
 
 init().catch((e) => toast(e.message, 'error'));
 
 // Membership changed in another screen (e.g. canceled from Ops): refresh the menu.
 onAnnounce(async (m) => {
+  // Another screen moved the order on (picked up, delivered, refunded).
+  if (m.type === 'order-updated' && m.data?.id === state.trackingId) return refreshTracking();
   if (m.type !== 'plus-updated') return;
   state.plus = await api('/api/plus');
   if (state.screen === 'menu') showMenu();
@@ -108,7 +233,7 @@ onLang(() => {
     });
     root.querySelector('#restName').textContent = restName();
     root.querySelector('#restEta').textContent = restEta();
-    state.elements?.update({ locale: lang });
+    switchOrderLanguage();
   } else if (state.screen === 'plus') {
     if (isPlus()) return showPlus();
     applyLang(root);
@@ -141,7 +266,7 @@ function showMenu() {
   const { restaurant, menu } = state.menu;
   root.innerHTML = `
     <header class="appbar">
-      <div class="loc"><small>${t('お届け先', 'Deliver to')}</small><b>${t('渋谷区神宮前 3-1', 'Jingumae, Shibuya')} ▾</b></div>
+      <div class="loc"><small>${t('お届け先', 'Deliver to')}</small><b>${esc(t(state.menu.customer.address, state.menu.customer.addressEn))} ▾</b></div>
       ${langToggle()}
       ${logo('', '/app')}
     </header>
@@ -149,7 +274,7 @@ function showMenu() {
       <div class="hero">
         <div class="emoji">🍜</div>
         <h2>${esc(restName())}</h2>
-        <div class="meta"><span>★ ${restaurant.rating}</span><span>${esc(t(restaurant.area, restaurant.areaEn))}</span><span>${esc(restEta())}</span><span>${t('配送料', 'Delivery')} ${isPlus() ? '¥0' : '¥300'}</span></div>
+        <div class="meta"><span>★ ${restaurant.rating}</span><span>${esc(t(restaurant.area, restaurant.areaEn))}</span><span>${esc(restEta())}</span><span>${t('配送料', 'Delivery')} ${yen(isPlus() ? 0 : state.plus.deliveryFee)}</span></div>
       </div>
       <button class="plus-banner ${isPlus() ? 'member' : ''}" id="plus">
         <span class="plus-mark">+</span>
@@ -206,6 +331,7 @@ async function refreshCart() {
 async function showCheckout() {
   if (state.checkingOut) return; // ignore double taps
   state.checkingOut = true;
+  state.order = null;
   setTimeout(() => (state.checkingOut = false), 1500);
   state.screen = 'checkout';
   window.scrollTo(0, 0);
@@ -223,13 +349,7 @@ async function showCheckout() {
         <div class="sum-row total"><span ${bi(L.total.ja, L.total.en)}></span><span>${yen(q.total)}</span></div>
       </div>
       <p class="section-t" ${bi('支払い方法', 'Payment method')}></p>
-      <div class="card" style="display:flex;flex-direction:column;gap:14px">
-        <div id="express"></div>
-        <div class="divider" id="or" ${bi('またはカードで支払う', 'Or pay with card')}></div>
-        <div id="payment"><div class="row muted" style="justify-content:center;padding:24px"><span class="spinner"></span></div></div>
-        <div class="test-hint"><span ${bi('テスト環境 · カード 4242 4242 4242 4242', 'Test mode · card 4242 4242 4242 4242')}></span><button id="copy" ${bi('コピー', 'Copy')}></button></div>
-        <div class="err" id="err"></div>
-      </div>
+      ${paymentCard()}
     </div></main>
     <div class="bottom-bar"><button class="btn block pay-btn" id="pay" disabled>${L.pay(q.total)}</button></div>`;
   applyLang(root);
@@ -241,94 +361,44 @@ async function showCheckout() {
   root.querySelector('#restEta').textContent = restEta();
 
   root.querySelector('#back').onclick = showMenu;
-  root.querySelector('#copy').onclick = () => {
-    navigator.clipboard?.writeText('4242424242424242');
-    toast(t('テストカード番号をコピーしました', 'Test card number copied'));
-  };
+  wireCopyButton();
 
-  // One order = one PaymentIntent for the full amount, created on the server.
-  let created;
+  // One order = one Checkout Session for the full amount, created on the server.
   try {
-    created = await post('/api/orders', { cart: state.cart });
+    const created = await post('/api/orders', { cart: state.cart, locale: lang });
+    state.order = { id: created.orderId, clientSecret: created.clientSecret };
+    announce('order', { id: created.orderId });
+    await mountOrderForm(state.order);
   } catch (e) {
     root.querySelector('#payment').innerHTML = `<p class="err">${esc(e.message)}</p>`;
-    return;
   }
-  state.order = { id: created.orderId, clientSecret: created.clientSecret };
-  announce('order', { id: created.orderId });
+}
 
-  const elements = makeElements(created.clientSecret);
-  state.elements = elements;
-
-  // Apple Pay / Google Pay buttons
-  const express = elements.create('expressCheckout', {
-    buttonHeight: 48,
-    buttonType: { applePay: 'order', googlePay: 'order' },
-    paymentMethods: {
-      applePay: 'always',
-      googlePay: 'always',
-      link: 'never',
-      paypal: 'never',
-      amazonPay: 'never',
-      klarna: 'never',
+async function mountOrderForm({ id, clientSecret }) {
+  mountPaymentForm({
+    source: await orderPayment(clientSecret),
+    button: root.querySelector('#pay'),
+    label: () => L.pay(state.quote.total),
+    walletButton: 'order',
+    onPaid() {
+      history.replaceState(null, '', `/app?order=${id}`);
+      showTracking(id);
     },
   });
-  express.on('ready', ({ availablePaymentMethods }) => {
-    if (!availablePaymentMethods) {
-      root.querySelector('#express')?.classList.add('hidden');
-      const or = root.querySelector('#or');
-      if (or) {
-        or.dataset.ja = 'お支払い情報';
-        or.dataset.en = 'Payment details';
-        applyLang(or.parentElement);
-      }
-    }
-  });
-  express.on('confirm', () => confirm());
-  express.mount('#express');
-
-  // Cards (and any other method enabled in the Dashboard for JPY)
-  const payment = elements.create('payment', {
-    // Tabs keep every method (card, PayPay…) visible at the top of a phone screen.
-    layout: { type: 'tabs', defaultCollapsed: false },
-    wallets: { applePay: 'never', googlePay: 'never' },
-  });
-  payment.on('ready', () => {
-    const pay = root.querySelector('#pay');
-    if (pay) pay.disabled = false;
-  });
-  payment.mount('#payment');
-
-  root.querySelector('#pay').onclick = async () => {
-    const { error } = await elements.submit();
-    if (error) return showError(error.message);
-    confirm();
-  };
 }
 
-async function confirm() {
-  const btn = root.querySelector('#pay');
-  btn.disabled = true;
-  btn.innerHTML = `<span class="spinner"></span> ${t('処理中…', 'Processing…')}`;
-  showError('');
-  const { error } = await state.stripe.confirmPayment({
-    elements: state.elements,
-    clientSecret: state.order.clientSecret,
-    confirmParams: { return_url: `${location.origin}/app?order=${state.order.id}` },
-    redirect: 'if_required',
-  });
-  if (error) {
-    btn.disabled = false;
-    btn.textContent = L.pay(state.quote.total);
-    return showError(error.message);
-  }
-  history.replaceState(null, '', `/app?order=${state.order.id}`);
-  showTracking(state.order.id);
-}
-
-function showError(msg) {
-  const el = root.querySelector('#err');
-  if (el) el.textContent = msg || '';
+/**
+ * With a Checkout Session the fields cannot change language in place, so the
+ * form is mounted again from a Stripe.js instance in the new language.
+ */
+function switchOrderLanguage() {
+  if (!state.order) return;
+  state.stripe = Stripe(state.cfg.publishableKey, { locale: lang });
+  root.querySelector('#pay').disabled = true;
+  root.querySelector('#paycard').outerHTML = paymentCard();
+  applyLang(root);
+  wireCopyButton();
+  mountOrderForm(state.order).catch((e) => toast(e.message, 'error'));
 }
 
 // ---------------- FoodNow+ (delivery pass, Stripe Billing) ----------------
@@ -365,12 +435,7 @@ async function showPlus() {
       <div class="card list">${benefits.map(([ja, en]) => `<div class="list-item"><span class="tick">✓</span><span class="grow" ${bi(ja, en)}></span></div>`).join('')}</div>`;
 
   if (isPlus()) {
-    const renews = p.renewsAt
-      ? new Date(p.renewsAt * 1000).toLocaleDateString(lang === 'en' ? 'en-US' : 'ja-JP', {
-          month: 'long',
-          day: 'numeric',
-        })
-      : '';
+    const renews = p.renewsAt ? fmtDay(p.renewsAt) : '';
     root.innerHTML = `${head}
       <main class="screen"><div class="content">${hero}
         <div class="card">
@@ -398,19 +463,12 @@ async function showPlus() {
   root.innerHTML = `${head}
     <main class="screen"><div class="content">${hero}
       <p class="section-t" ${bi('支払い方法', 'Payment method')}></p>
-      <div class="card" style="display:flex;flex-direction:column;gap:14px">
-        <div id="payment"><div class="row muted" style="justify-content:center;padding:24px"><span class="spinner"></span></div></div>
-        <div class="test-hint"><span ${bi('テスト環境 · カード 4242 4242 4242 4242', 'Test mode · card 4242 4242 4242 4242')}></span><button id="copy" ${bi('コピー', 'Copy')}></button></div>
-        <div class="err" id="err"></div>
-      </div>
+      ${paymentCard()}
     </div></main>
     <div class="bottom-bar"><button class="btn orange block pay-btn" id="join" disabled>${joinLabel()}</button></div>`;
   applyLang(root);
   root.querySelector('#back').onclick = showMenu;
-  root.querySelector('#copy').onclick = () => {
-    navigator.clipboard?.writeText('4242424242424242');
-    toast(t('テストカード番号をコピーしました', 'Test card number copied'));
-  };
+  wireCopyButton();
 
   // The server creates the Customer and the Subscription; the first month is paid here.
   let sub;
@@ -420,74 +478,52 @@ async function showPlus() {
     root.querySelector('#payment').innerHTML = `<p class="err">${esc(e.message)}</p>`;
     return;
   }
-  const elements = makeElements(sub.clientSecret);
-  state.elements = elements;
-  const payment = elements.create('payment', {
-    layout: {
-      type: 'accordion',
-      defaultCollapsed: false,
-      radios: 'never',
-      spacedAccordionItems: true,
-    },
+  mountPaymentForm({
+    source: subscriptionPayment(sub.clientSecret, `${location.origin}/app`),
+    button: root.querySelector('#join'),
+    label: joinLabel,
+    walletButton: 'subscribe',
+    onPaid: welcomePlus,
   });
-  payment.on('ready', () => {
-    const b = root.querySelector('#join');
-    if (b) b.disabled = false;
-  });
-  payment.mount('#payment');
+}
 
-  root.querySelector('#join').onclick = async () => {
-    const btn = root.querySelector('#join');
-    const { error: invalid } = await elements.submit();
-    if (invalid) return showError(invalid.message);
-    btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span> ${t('処理中…', 'Processing…')}`;
-    showError('');
-    const { error } = await state.stripe.confirmPayment({
-      elements,
-      clientSecret: sub.clientSecret,
-      confirmParams: { return_url: `${location.origin}/app` },
-      redirect: 'if_required',
-    });
-    if (error) {
-      btn.disabled = false;
-      btn.textContent = joinLabel();
-      return showError(error.message);
-    }
-    // The subscription turns active once its first invoice is paid.
-    for (let i = 0; i < 10 && !isPlus(); i++) {
-      state.plus = await api('/api/plus');
-      if (!isPlus()) await new Promise((r) => setTimeout(r, 800));
-    }
-    announce('plus-updated');
-    toast(
-      isPlus()
-        ? t(
-            'FoodNow+ へようこそ。配送料が ¥0 になりました',
-            'Welcome to FoodNow+. Delivery is now ¥0',
-          )
-        : t(
-            '確認中です。少し待ってから開き直してください',
-            'Still confirming. Please reopen in a moment',
-          ),
-    );
-    showMenu();
-  };
+async function welcomePlus() {
+  // The subscription turns active once its first invoice is paid.
+  for (let i = 0; i < 10 && !isPlus(); i++) {
+    state.plus = await api('/api/plus');
+    if (!isPlus()) await new Promise((r) => setTimeout(r, 800));
+  }
+  announce('plus-updated');
+  toast(
+    isPlus()
+      ? t(
+          'FoodNow+ へようこそ。配送料が ¥0 になりました',
+          'Welcome to FoodNow+. Delivery is now ¥0',
+        )
+      : t(
+          '確認中です。少し待ってから開き直してください',
+          'Still confirming. Please reopen in a moment',
+        ),
+  );
+  showMenu();
 }
 
 // ---------------- Tracking ----------------
-const STEPS = [
-  {
-    t: ['注文を受け付けました', 'Order received'],
-    s: ['お支払いが完了しました', 'Payment complete'],
-  },
-  {
-    t: ['調理中', 'Preparing'],
-    s: ['麺処 さくらが準備しています', 'Menya Sakura is preparing your order'],
-  },
-  { t: ['配達中', 'On the way'], s: ['配達員が向かっています', 'Your courier is on the way'] },
-  { t: ['お届け完了', 'Delivered'], s: ['ご利用ありがとうございました', 'Enjoy your meal'] },
-];
+const steps = () => {
+  const { name, nameEn } = state.menu.restaurant;
+  return [
+    {
+      t: ['注文を受け付けました', 'Order received'],
+      s: ['お支払いが完了しました', 'Payment complete'],
+    },
+    {
+      t: ['調理中', 'Preparing'],
+      s: [`${name}が準備しています`, `${nameEn} is preparing your order`],
+    },
+    { t: ['配達中', 'On the way'], s: ['配達員が向かっています', 'Your courier is on the way'] },
+    { t: ['お届け完了', 'Delivered'], s: ['ご利用ありがとうございました', 'Enjoy your meal'] },
+  ];
+};
 
 function renderTrackingShell() {
   root.innerHTML = `
@@ -508,19 +544,23 @@ async function showTracking(orderId) {
   state.screen = 'tracking';
   state.trackingId = orderId;
   renderTrackingShell();
-  const tick = async () => {
-    if (state.screen !== 'tracking' || state.trackingId !== orderId) return;
-    try {
-      state.lastOrder = await api(`/api/orders/${orderId}`);
-      renderTracking(state.lastOrder);
-    } catch (e) {
-      toast(e.message, 'error');
-    }
-  };
   stopPolling();
-  await tick();
-  state.timer = setInterval(tick, 2500);
-  onAnnounce((m) => m.type === 'order-updated' && m.data?.id === orderId && tick());
+  await refreshTracking();
+  state.timer = setInterval(refreshTracking, 2500);
+}
+
+async function refreshTracking() {
+  const id = state.trackingId;
+  if (state.screen !== 'tracking' || !id) return;
+  try {
+    const order = await api(`/api/orders/${id}`);
+    // The user may have left this screen while the request was in flight.
+    if (state.screen !== 'tracking' || state.trackingId !== id) return;
+    state.lastOrder = order;
+    renderTracking(order);
+  } catch (e) {
+    toast(e.message, 'error');
+  }
 }
 
 function renderTracking(o) {
@@ -567,11 +607,13 @@ function renderTracking(o) {
     ${
       failed
         ? ''
-        : `<div class="card steps">${STEPS.map((s, i) => {
-            const done = i < doneCount;
-            const cls = done ? 'done' : i === doneCount ? 'now' : '';
-            return `<div class="step ${cls}"><div class="dot">${done ? '✓' : ''}</div><div><div class="t">${t(...s.t)}</div><div class="s">${t(...s.s)}</div></div></div>`;
-          }).join('')}</div>`
+        : `<div class="card steps">${steps()
+            .map((s, i) => {
+              const done = i < doneCount;
+              const cls = done ? 'done' : i === doneCount ? 'now' : '';
+              return `<div class="step ${cls}"><div class="dot">${done ? '✓' : ''}</div><div><div class="t">${t(...s.t)}</div><div class="s">${esc(t(...s.s))}</div></div></div>`;
+            })
+            .join('')}</div>`
     }
     <div class="card">
       ${o.lines.map((l) => `<div class="sum-row"><span>${esc(itemName(l))} × ${l.qty}</span><span>${yen(l.amount)}</span></div>`).join('')}
