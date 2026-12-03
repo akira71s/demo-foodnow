@@ -349,24 +349,45 @@ app.get('/api/orders/:id', async (req, res) => {
   res.json(await enrichOrder(req.order));
 });
 
-// Payment details for the ops console: method, Radar outcome, Stripe fee.
+// Payment details for the ops console: method, Radar outcome, Stripe fee, how
+// the card network judged it, and every attempt (a declined card, then the one
+// that went through).
 app.get('/api/orders/:id/payment', async (req, res) => {
   const o = req.order;
-  const pi = await stripe.paymentIntents.retrieve(o.paymentIntentId, {
-    expand: ['latest_charge.balance_transaction'],
-  });
+  const [pi, attempts] = await Promise.all([
+    stripe.paymentIntents.retrieve(o.paymentIntentId, {
+      expand: ['latest_charge.balance_transaction'],
+    }),
+    stripe.charges.list({ payment_intent: o.paymentIntentId, limit: 10 }),
+  ]);
   const ch = pi.latest_charge;
   const bt = ch?.balance_transaction;
+  const card = ch?.payment_method_details?.card; // none for PayPay and Link
   res.json({
     method: ch?.payment_method_details?.type,
-    wallet: ch?.payment_method_details?.card?.wallet?.type,
-    brand: ch?.payment_method_details?.card?.brand,
-    last4: ch?.payment_method_details?.card?.last4,
+    wallet: card?.wallet?.type,
+    brand: card?.brand,
+    last4: card?.last4,
     radar: ch?.outcome && {
       riskLevel: ch.outcome.risk_level,
       riskScore: ch.outcome.risk_score,
     },
     stripeFee: bt?.fee ?? null,
+    // "approved_by_network", "declined_by_network", "not_sent_to_network" …
+    networkStatus: ch?.outcome?.network_status ?? null,
+    network: card?.network ?? null,
+    networkToken: card?.network_token?.used ?? null, // true: charged with the network's token
+    cvc: card?.checks?.cvc_check ?? null,
+    threeDS: card?.three_d_secure?.result ?? null,
+    // Oldest first: each try on this order, with the decline reason for the failed ones.
+    attempts: attempts.data
+      .map((c) => ({
+        status: c.status,
+        method: c.payment_method_details?.type,
+        last4: c.payment_method_details?.card?.last4,
+        reason: c.outcome?.reason || c.failure_code || null,
+      }))
+      .reverse(),
   });
 });
 
