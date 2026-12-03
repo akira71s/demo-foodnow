@@ -42,8 +42,7 @@ The customer app is a web page, so it uses Stripe.js, not the mobile SDKs. The p
 | Part                    | Stripe product                                                  | Where                                                   |
 | ----------------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
 | Order payment           | Checkout Sessions API with `ui_mode: elements`                  | `createSession()` in [server/index.js](server/index.js) |
-| Wallet button           | Express Checkout Element (Apple Pay, Google Pay)                | `mountPaymentForm()` in [app.js](public/js/app.js)      |
-| Card and PayPay fields  | Payment Element, tabs layout                                    | `mountPaymentForm()` in [app.js](public/js/app.js)      |
+| Payment methods         | Payment Element, accordion layout with radio buttons            | `mountPaymentForm()` in [app.js](public/js/app.js)      |
 | Payout split            | Connect, separate charges and transfers                         | `/api/orders/:id/deliver`                               |
 | Partner accounts        | Connect Accounts v2 with Stripe-hosted sign-up                  | `/api/connect/:role/onboard`                            |
 | FoodNow+ membership     | Billing subscription; the first invoice uses the same two forms | `/api/plus/subscribe`                                   |
@@ -61,7 +60,7 @@ sequenceDiagram
     Server->>Stripe: Create Checkout Session (line items, transfer_group = order number)
     Stripe-->>Server: client secret
     Server-->>App: order number, client secret
-    App->>Stripe: initCheckoutElementsSdk, mount the two elements
+    App->>Stripe: initCheckoutElementsSdk, mount the Payment Element
     App->>Stripe: actions.confirm() when the customer pays
     Stripe-->>Server: webhook checkout.session.completed
     Server->>Stripe: Read the session and its payment
@@ -70,7 +69,7 @@ sequenceDiagram
 ```
 
 - The server sends each dish and the delivery fee as a line item, so the amount is never set by the client.
-- Wallets appear only in the Express Checkout Element. Stripe leaves them out of the Payment Element so each method shows once.
+- Card, PayPay, and Apple Pay or Google Pay (where the device has them) are rows in one list, like the in-app Payment Element on mobile. The pay button pays with the chosen row; for a wallet it opens the wallet's sheet.
 - A card payment finishes on the same screen (`redirect: 'if_required'`). PayPay leaves for PayPay's page and returns to the order's tracking screen.
 - Stripe's fields are set to English (`locale: 'en'` on Stripe.js and on the Checkout Session), whatever the browser's language is.
 - A Checkout Session needs the buyer's email. The demo has one consumer, so the server sends a fixed test address ([server/menu.js](server/menu.js)).
