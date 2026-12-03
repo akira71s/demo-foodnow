@@ -60,9 +60,6 @@ a {
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 12px;
 }
-.hidden {
-  display: none !important;
-}
 
 .btn {
   display: inline-flex;

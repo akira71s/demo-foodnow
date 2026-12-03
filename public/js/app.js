@@ -61,9 +61,9 @@ const ELEMENTS_STYLE = {
   },
 };
 
-// A payment source gives mountPaymentForm() the same three things whichever
-// Stripe API is behind it: express(options) and payment(options) create the
-// elements, confirm(walletEvent) pays and resolves to an error or nothing.
+// A payment source gives mountPaymentForm() the same two things whichever
+// Stripe API is behind it: payment(options) creates the Payment Element, and
+// confirm() pays and resolves to an error or nothing.
 
 /** An order: a Checkout Session. */
 async function orderPayment(clientSecret) {
@@ -74,13 +74,10 @@ async function orderPayment(clientSecret) {
   const loaded = await checkout.loadActions();
   if (loaded.type === 'error') throw new Error(loaded.error.message);
   return {
-    express: (options) => checkout.createExpressCheckoutElement(options),
     payment: (options) => checkout.createPaymentElement(options),
-    async confirm(walletEvent) {
-      const result = await loaded.actions.confirm({
-        redirect: 'if_required', // cards finish on this page; PayPay leaves and comes back
-        ...(walletEvent && { expressCheckoutConfirmEvent: walletEvent }),
-      });
+    async confirm() {
+      // Cards finish on this page; PayPay leaves and comes back.
+      const result = await loaded.actions.confirm({ redirect: 'if_required' });
       return result.type === 'error' ? result.error : null;
     },
   };
@@ -90,7 +87,6 @@ async function orderPayment(clientSecret) {
 function subscriptionPayment(clientSecret, returnUrl) {
   const elements = state.stripe.elements({ clientSecret, ...ELEMENTS_STYLE });
   return {
-    express: (options) => elements.create('expressCheckout', options),
     payment: (options) => elements.create('payment', options),
     async confirm() {
       const { error: invalid } = await elements.submit(); // checks the fields
@@ -107,11 +103,9 @@ function subscriptionPayment(clientSecret, returnUrl) {
 }
 
 // ---------- Payment form, shared by checkout and the FoodNow+ sign-up ----------
-/** The card that holds the wallet buttons and the Payment Element. */
+/** The card that holds the Payment Element. */
 const paymentCard = () => `
       <div class="card" id="paycard" style="display:flex;flex-direction:column;gap:14px">
-        <div id="express"></div>
-        <div class="divider" id="or">Or pay another way</div>
         <div id="payment"><div class="row muted" style="justify-content:center;padding:24px"><span class="spinner"></span></div></div>
         <div class="test-hint"><span>Test mode · card 4242 4242 4242 4242</span><button id="copy">Copy</button></div>
         <div class="err" id="err"></div>
@@ -136,56 +130,32 @@ function showError(msg) {
 }
 
 /**
- * Mount the wallet buttons and the Payment Element into paymentCard(), and make
- * `button` pay. Calls onPaid() once the payment went through.
- * `source` is orderPayment() or subscriptionPayment(); walletButton is the
- * wording on the Apple Pay / Google Pay buttons.
+ * Mount the Payment Element into paymentCard() and make `button` pay.
+ * Calls onPaid() once the payment went through.
+ * `source` is orderPayment() or subscriptionPayment().
  */
-function mountPaymentForm({ source, button, label, walletButton, onPaid }) {
+function mountPaymentForm({ source, button, label, onPaid }) {
+  // Every method the Dashboard enables for JPY (cards, PayPay, and Apple Pay or
+  // Google Pay where the device has them) as one list of radio buttons. Every
+  // row starts closed; the chosen one opens below itself and the button pays with it.
+  const payment = source.payment({
+    layout: { type: 'accordion', defaultCollapsed: true, radios: 'always' },
+  });
+  payment.on('ready', () => (button.disabled = false));
+  payment.mount('#payment');
+
   // Pay while the button shows a spinner. On an error the button gets its
   // label back and the message is shown.
-  const pay = async (walletEvent) => {
+  button.onclick = async () => {
     button.disabled = true;
     button.innerHTML = `<span class="spinner"></span> Processing…`;
     showError('');
-    const error = await source.confirm(walletEvent);
+    const error = await source.confirm();
     if (!error) return onPaid();
     button.disabled = false;
     button.textContent = label();
     showError(error.message);
   };
-
-  // Apple Pay / Google Pay buttons. Wallets shown here are left out of the
-  // Payment Element below by Stripe, so each one appears once.
-  const express = source.express({
-    buttonHeight: 54, // same as the pay button below (Google Pay brand guidelines)
-    buttonType: { applePay: walletButton, googlePay: walletButton },
-    paymentMethods: {
-      applePay: 'always',
-      googlePay: 'always',
-      link: 'never',
-      paypal: 'never',
-      amazonPay: 'never',
-      klarna: 'never',
-    },
-  });
-  express.on('ready', ({ availablePaymentMethods }) => {
-    if (availablePaymentMethods) return;
-    // No wallet on this device: hide the row and turn the divider into a heading.
-    root.querySelector('#express')?.classList.add('hidden');
-    const or = root.querySelector('#or');
-    if (or) or.textContent = 'Payment details';
-  });
-  express.on('confirm', pay);
-  express.mount('#express');
-
-  // Cards and any other method enabled in the Dashboard for JPY (PayPay…).
-  // Tabs keep every method visible at the top of a phone screen.
-  const payment = source.payment({ layout: { type: 'tabs', defaultCollapsed: false } });
-  payment.on('ready', () => (button.disabled = false));
-  payment.mount('#payment');
-
-  button.onclick = () => pay();
 }
 
 init().catch((e) => toast(e.message, 'error'));
@@ -334,7 +304,6 @@ async function showCheckout() {
       source,
       button: root.querySelector('#pay'),
       label: payLabel,
-      walletButton: 'order',
       onPaid() {
         state.orderId = null;
         history.replaceState(null, '', `/app?order=${orderId}`);
@@ -422,7 +391,6 @@ async function showPlus() {
       source: subscriptionPayment(clientSecret, `${location.origin}/app`),
       button: root.querySelector('#join'),
       label: joinLabel,
-      walletButton: 'subscribe',
       onPaid: welcomePlus,
     });
   } catch (e) {
