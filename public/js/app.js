@@ -494,6 +494,10 @@ function renderTracking(o) {
   const el = root.querySelector('#track');
   if (!el) return;
   const failed = ['refunded', 'canceled'].includes(o.status);
+  // Offer FoodNow+ to a non-member who just paid a delivery fee the pass would
+  // have covered (the order is over the pass's minimum).
+  const offerPlus =
+    !failed && !isPlus() && o.deliveryFee > 0 && o.subtotal >= state.plus.minSubtotal;
   // How many of the four steps are complete; the next one is "now".
   const doneCount = { awaiting_payment: 0, paid: 1, picked_up: 2, delivered: 4 }[o.status] ?? 0;
   const eta =
@@ -542,11 +546,26 @@ function renderTracking(o) {
             })
             .join('')}</div>`
     }
+    ${
+      offerPlus
+        ? `<button class="plus-banner" id="offer">
+            <span class="plus-mark">+</span>
+            <span class="grow"><b>This delivery could have been ¥0</b><small>You paid ${yen(o.deliveryFee)} for delivery. FoodNow+ is ${yen(state.plus.price)}/month</small></span>
+            <span class="chev">›</span>
+          </button>`
+        : ''
+    }
     <div class="card">
       ${o.lines.map((l) => `<div class="sum-row"><span>${esc(l.name)} × ${l.qty}</span><span>${yen(l.amount)}</span></div>`).join('')}
       <div class="sum-row">${feeLabel(o)}${feeCell(o)}</div>
       <div class="sum-row total"><span>Paid</span><span>${yen(o.total)}</span></div>
     </div>`;
+  if (offerPlus) {
+    el.querySelector('#offer').onclick = () => {
+      history.replaceState(null, '', '/app');
+      showPlus();
+    };
+  }
 }
 
 function stopPolling() {
