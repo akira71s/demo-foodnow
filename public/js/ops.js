@@ -143,6 +143,10 @@ async function renderDetail() {
       <dl class="kv">
         <dt>Payment method</dt><dd>${pay ? esc(methodText(pay)) : isPaid ? '…' : '—'}</dd>
         <dt>Radar risk</dt><dd>${pay?.radar ? `<span class="badge ${pay.radar.riskLevel === 'normal' ? 'green' : 'amber'}">${esc(pay.radar.riskLevel)}</span>${pay.radar.riskScore != null ? ` ${pay.radar.riskScore}` : ''}` : '—'}</dd>
+        <dt>Card network</dt><dd>${pay ? esc(networkText(pay)) : '—'}</dd>
+        <dt>Network token</dt><dd>${pay?.networkToken == null ? '—' : pay.networkToken ? 'Used' : 'Not used'}</dd>
+        <dt>Checks</dt><dd>${pay ? esc(checksText(pay)) : '—'}</dd>
+        <dt>Attempts</dt><dd>${pay?.attempts?.length ? attemptsHtml(pay.attempts) : '—'}</dd>
         <dt>Stripe fee</dt><dd>${pay?.stripeFee != null ? yen(pay.stripeFee) : '—'}</dd>
         <dt>FoodNow net</dt><dd>${pay?.stripeFee != null ? yen(s.platform - pay.stripeFee) : '—'}</dd>
         <dt>Confirmed by</dt><dd>${o.paidVia === 'webhook' ? 'Webhook' : o.paidVia === 'api' ? 'API read' : '—'}</dd>
@@ -173,8 +177,41 @@ function methodText(p) {
   if (p.wallet)
     return `${{ apple_pay: 'Apple Pay', google_pay: 'Google Pay' }[p.wallet] || p.wallet} (${p.brand} •••• ${p.last4})`;
   if (p.method === 'paypay') return 'PayPay';
+  if (p.method === 'link') return 'Link';
   if (p.method === 'card') return `Card ${p.brand} •••• ${p.last4}`;
   return p.method || '—';
+}
+
+/** How the card network answered: "Approved by Visa". */
+function networkText(p) {
+  const by = p.network ? ` by ${p.network[0].toUpperCase()}${p.network.slice(1)}` : '';
+  return (
+    {
+      approved_by_network: `Approved${by}`,
+      declined_by_network: `Declined${by}`,
+      not_sent_to_network: 'Blocked before the network',
+      reversed_after_approval: 'Reversed after approval',
+    }[p.networkStatus] || '—'
+  );
+}
+
+/** Security code and 3D Secure results, where the method has them. */
+function checksText(p) {
+  const parts = [];
+  if (p.cvc) parts.push(`CVC ${p.cvc}`);
+  if (p.threeDS) parts.push(`3DS ${p.threeDS}`);
+  return parts.join(' · ') || '—';
+}
+
+/** One line per try on the order, oldest first: "✗ •••• 0002 card_declined". */
+function attemptsHtml(list) {
+  return list
+    .map((a) => {
+      const ok = a.status === 'succeeded';
+      const what = a.last4 ? `•••• ${a.last4}` : a.method === 'link' ? 'Link' : a.method;
+      return `<div><span class="badge ${ok ? 'green' : 'red'}">${ok ? '✓' : '✗'}</span> ${esc(what)}${a.reason && !ok ? ` <span class="muted">${esc(a.reason)}</span>` : ''}</div>`;
+    })
+    .join('');
 }
 
 async function act(id, action, msg) {
