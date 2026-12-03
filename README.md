@@ -20,7 +20,7 @@ A demo for the FoodNow × Accenture × Stripe proposal. A ¥2,300 order is split
 3. **Ops:** one payment, two transfers, ¥500 left with FoodNow. Links open the Stripe Dashboard.
 4. **Restaurant app:** balance and next payout.
 
-If time allows, join FoodNow+ from the banner in the customer app. In Ops, "Reset" clears the order list and "End (demo reset)" cancels FoodNow+, so the demo can start clean.
+If time allows, join FoodNow+ from the banner in the customer app. After a non-member pays a delivery fee the pass would have covered, the order screen shows the same offer ("This delivery could have been ¥0"). In Ops, "Reset" clears the order list and "End (demo reset)" cancels FoodNow+, so the demo can start clean.
 
 ## Money flow (separate charges and transfers)
 
