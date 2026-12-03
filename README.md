@@ -208,3 +208,6 @@ A git pre-commit hook (husky + lint-staged) does the same automatically on every
 
 3. Go to https://symphonic-preheated-trusting.ngrok-free.dev
 
+4. Use `4000 0000 0000 0002` for declined payment attempts and `4242 4242 4242 4242` for successful payments
+
+Versions deployed on Render are also available at https://demo-foodnow.onrender.com and https://demo-foodnow-onboarding.onrender.com.
